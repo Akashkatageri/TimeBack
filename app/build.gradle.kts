@@ -18,19 +18,13 @@ android {
   }
 
   signingConfigs {
-    create("release") {
-      val ksPath = System.getenv("TIMEBACK_KEYSTORE_PATH")
-      if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+    val ksPath = System.getenv("TIMEBACK_KEYSTORE_PATH")
+    if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+      create("release") {
         storeFile = file(ksPath)
         storePassword = System.getenv("TIMEBACK_KEYSTORE_PASSWORD")
         keyAlias = System.getenv("TIMEBACK_KEY_ALIAS")
         keyPassword = System.getenv("TIMEBACK_KEY_PASSWORD")
-      } else {
-        val debugConfig = signingConfigs.getByName("debug")
-        storeFile = debugConfig.storeFile
-        storePassword = debugConfig.storePassword
-        keyAlias = debugConfig.keyAlias
-        keyPassword = debugConfig.keyPassword
       }
     }
   }
@@ -38,7 +32,7 @@ android {
   buildTypes {
     release {
       isMinifyEnabled = false
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
