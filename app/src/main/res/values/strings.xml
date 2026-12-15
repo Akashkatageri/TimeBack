@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Timeback</string>
+    <string name="widget_small_name">Daily Distraction Budget (2×1)</string>
+    <string name="widget_small_description">Compact 2×1 bar showing remaining distraction budget or tracked time with progress ring.</string>
+    <string name="widget_wide_name">Top Distractions (Compact)</string>
+    <string name="widget_wide_description">Compact widget showing your top three distracting apps today with optional privacy mode.</string>
+</resources>
