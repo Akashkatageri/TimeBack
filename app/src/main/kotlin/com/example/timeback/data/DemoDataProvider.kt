@@ -77,16 +77,69 @@ object DemoDataProvider {
             )
         }
 
-        // Populate today with realistic visits (matching PDF example feel: ~95m distraction, ~260m total)
-        addVisit(today, 8, 10, 18, "demo.notes.study", AppLabel.INTENTIONAL)
-        addVisit(today, 9, 5, 22, "demo.social.scroll", AppLabel.DISTRACTION)
-        addVisit(today, 12, 15, 25, "demo.video.clips", AppLabel.DISTRACTION)
-        addVisit(today, 12, 45, 20, "demo.chat.friends", AppLabel.UNCLASSIFIED)
-        addVisit(today, 14, 10, 35, "demo.maps.nav", AppLabel.INTENTIONAL)
-        addVisit(today, 16, 20, 15, "demo.video.clips", AppLabel.INTENTIONAL, overrideLabel = AppLabel.INTENTIONAL) // Tutorial override!
-        addVisit(today, 17, 30, 18, "demo.news.feed", AppLabel.DISTRACTION)
-        addVisit(today, 18, 5, 30, "demo.chat.friends", AppLabel.UNCLASSIFIED)
-        addVisit(today, 21, 15, 30, "demo.social.scroll", AppLabel.DISTRACTION)
+        // Populate today with realistic visits up to nowMs so demo mode works at any hour of the day
+        data class TodayTemplate(
+            val hour: Int,
+            val minute: Int,
+            val durationMin: Int,
+            val pkg: String,
+            val defaultLabel: AppLabel,
+            val overrideLabel: AppLabel? = null,
+        )
+
+        val todayTemplates = listOf(
+            TodayTemplate(8, 10, 18, "demo.notes.study", AppLabel.INTENTIONAL),
+            TodayTemplate(9, 5, 22, "demo.social.scroll", AppLabel.DISTRACTION),
+            TodayTemplate(12, 15, 25, "demo.video.clips", AppLabel.DISTRACTION),
+            TodayTemplate(12, 45, 20, "demo.chat.friends", AppLabel.UNCLASSIFIED),
+            TodayTemplate(14, 10, 35, "demo.maps.nav", AppLabel.INTENTIONAL),
+            TodayTemplate(16, 20, 15, "demo.video.clips", AppLabel.INTENTIONAL, overrideLabel = AppLabel.INTENTIONAL),
+            TodayTemplate(17, 30, 18, "demo.news.feed", AppLabel.DISTRACTION),
+            TodayTemplate(18, 5, 30, "demo.chat.friends", AppLabel.UNCLASSIFIED),
+            TodayTemplate(21, 15, 30, "demo.social.scroll", AppLabel.DISTRACTION),
+        )
+
+        val todayStartMs = clock.dayBoundsMs(today).startMs
+        val latestEndMs = (nowMs - 60_000L).coerceAtLeast(todayStartMs)
+        val lastScheduleEndMs = today.atTime(21, 45).atZone(zone).toInstant().toEpochMilli()
+
+        if (latestEndMs >= lastScheduleEndMs) {
+            for (tpl in todayTemplates) {
+                addVisit(today, tpl.hour, tpl.minute, tpl.durationMin, tpl.pkg, tpl.defaultLabel, tpl.overrideLabel)
+            }
+        } else {
+            val availableMs = (latestEndMs - todayStartMs).coerceAtLeast(0L)
+            val totalTemplateMs = todayTemplates.sumOf { it.durationMin * 60_000L }
+            val gapMs = if (availableMs > totalTemplateMs + 45L * 60_000L) 5L * 60_000L else 60_000L
+            val totalGapsMs = gapMs * (todayTemplates.size - 1)
+            val scale = if (availableMs > totalGapsMs && totalTemplateMs > 0L) {
+                ((availableMs - totalGapsMs).toDouble() / totalTemplateMs).coerceAtMost(1.0)
+            } else {
+                0.0
+            }
+            var cursorEnd = latestEndMs
+            for (tpl in todayTemplates.reversed()) {
+                if (scale <= 0.0) break
+                val durMs = (tpl.durationMin * 60_000L * scale).toLong().coerceAtLeast(60_000L)
+                val startMs = (cursorEnd - durMs).coerceAtLeast(todayStartMs)
+                if (cursorEnd > startMs) {
+                    visits.add(
+                        AppVisitEntity(
+                            id = "demo_${today}_${tpl.pkg}_$startMs",
+                            packageName = tpl.pkg,
+                            startMs = startMs,
+                            endMs = cursorEnd,
+                            durationMs = cursorEnd - startMs,
+                            reportingDate = today.toString(),
+                            zoneId = zone.id,
+                            appliedAppLabel = tpl.defaultLabel,
+                            sessionOverrideLabel = tpl.overrideLabel,
+                        )
+                    )
+                }
+                cursorEnd = (startMs - gapMs).coerceAtLeast(todayStartMs)
+            }
+        }
 
         // Populate past 60 days so weekly comparison & monthly recaps are complete and vivid
         var d = consentDate

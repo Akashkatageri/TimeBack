@@ -51,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.EffectiveVisit
+import com.example.timeback.domain.HomePeriod
+import com.example.timeback.domain.RangeFilter
 import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.domain.UsageAggregator
 import com.example.timeback.ui.TimebackUiState
@@ -63,6 +65,8 @@ import com.example.timeback.ui.components.formatShortTime
 import com.example.timeback.ui.components.formatTimeWithSeconds
 import com.example.timeback.ui.theme.distractionColor
 import com.example.timeback.update.OtaUpdateState
+import java.time.Instant
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
@@ -70,7 +74,7 @@ import kotlin.math.abs
 @Composable
 fun TodayScreen(
     uiState: TimebackUiState,
-    onSelectShowWeek: (Boolean) -> Unit,
+    onSelectHomePeriod: (HomePeriod) -> Unit,
     onRefreshNow: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onResumeTracking: () -> Unit,
@@ -81,11 +85,17 @@ fun TodayScreen(
     onInstallUpdate: (apkPath: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val activeSummary = if (uiState.todayShowWeek) uiState.weekSummary else uiState.todaySummary
+    val activeSummary = when (uiState.homePeriod) {
+        HomePeriod.TODAY -> uiState.todaySummary
+        HomePeriod.WEEK -> uiState.weekSummary
+        HomePeriod.MONTH -> uiState.monthSummary
+    }
     var inspectedHour by remember { mutableStateOf<Int?>(null) }
     var showBudgetDialog by remember { mutableStateOf(false) }
 
     val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d") }
+    val shortRangeFormatter = remember { DateTimeFormatter.ofPattern("MMM d") }
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMMM yyyy") }
 
     LazyColumn(
         modifier = modifier
@@ -102,11 +112,22 @@ fun TodayScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (uiState.todayShowWeek) "This week" else "Today",
+                        text = when (uiState.homePeriod) {
+                            HomePeriod.TODAY -> "Today"
+                            HomePeriod.WEEK -> "This week"
+                            HomePeriod.MONTH -> "This month"
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                     )
+                    val periodLabel = when (uiState.homePeriod) {
+                        HomePeriod.TODAY -> uiState.todayDate.format(dateFormatter)
+                        HomePeriod.WEEK -> uiState.weekSummary?.let {
+                            "${it.startDate.format(shortRangeFormatter)} – ${it.endDate.format(shortRangeFormatter)}"
+                        } ?: uiState.todayDate.format(dateFormatter)
+                        HomePeriod.MONTH -> YearMonth.from(uiState.todayDate).format(monthFormatter)
+                    }
                     val subtitle = buildString {
-                        append(uiState.todayDate.format(dateFormatter))
+                        append(periodLabel)
                         uiState.lastSyncMs?.let {
                             append(" · Synced ")
                             append(formatShortTime(it))
@@ -199,22 +220,24 @@ fun TodayScreen(
             }
         }
 
-        // Day / Week toggle
+        // Day / Week / Month toggle
         item {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = !uiState.todayShowWeek,
-                    onClick = { onSelectShowWeek(false) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                ) {
-                    Text("Today")
-                }
-                SegmentedButton(
-                    selected = uiState.todayShowWeek,
-                    onClick = { onSelectShowWeek(true) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) {
-                    Text("This Week")
+                val options = listOf(
+                    Triple(HomePeriod.TODAY, "Today", "home_period_today"),
+                    Triple(HomePeriod.WEEK, "This Week", "home_period_week"),
+                    Triple(HomePeriod.MONTH, "This Month", "home_period_month"),
+                )
+                options.forEachIndexed { index, (period, label, tag) ->
+                    SegmentedButton(
+                        selected = uiState.homePeriod == period,
+                        onClick = { onSelectHomePeriod(period) },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                        icon = {},
+                        modifier = Modifier.testTag(tag),
+                    ) {
+                        Text(label, maxLines = 1)
+                    }
                 }
             }
         }
@@ -227,17 +250,27 @@ fun TodayScreen(
                     distractionMs = activeSummary.distractionMs,
                     totalMs = activeSummary.totalMs,
                     distractionSharePercent = activeSummary.distractionSharePercent,
-                    budgetMinutes = if (uiState.todayShowWeek) null else uiState.dailyBudgetMinutes,
-                    isWeekly = uiState.todayShowWeek,
+                    budgetMinutes = if (uiState.homePeriod == HomePeriod.TODAY) uiState.dailyBudgetMinutes else null,
+                    period = uiState.homePeriod,
                     trackedDays = activeSummary.trackedDaysCount,
                     onChooseDistractions = onOpenAppsTab,
                     onEditBudget = { showBudgetDialog = true },
                 )
             }
 
-            // Time regained card (when weekly complete comparison exists)
-            uiState.timeRegained?.let { regained ->
+            // Time regained card (when complete previous week or month comparison exists)
+            val activeRegained = if (uiState.homePeriod == HomePeriod.MONTH) {
+                uiState.monthlyTimeRegained
+            } else {
+                uiState.timeRegained
+            }
+            activeRegained?.let { regained ->
                 item {
+                    val baselineLabel = if (uiState.homePeriod == HomePeriod.MONTH) {
+                        "This month: ${regained.currentAvgMinutesPerDay} min/day vs ${regained.previousAvgMinutesPerDay} min/day last month"
+                    } else {
+                        "This week: ${regained.currentAvgMinutesPerDay} min/day vs ${regained.previousAvgMinutesPerDay} min/day last week"
+                    }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
@@ -271,7 +304,7 @@ fun TodayScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "This week: ${regained.currentAvgMinutesPerDay} min/day vs ${regained.previousAvgMinutesPerDay} min/day last week",
+                                    text = baselineLabel,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
@@ -289,10 +322,10 @@ fun TodayScreen(
                     MetricStatCard(
                         label = "Total app time",
                         value = TimeFormatting.formatDurationFromMs(activeSummary.totalMs),
-                        subtitle = if (uiState.todayShowWeek) {
-                            "${activeSummary.trackedDaysCount} days tracked"
-                        } else {
+                        subtitle = if (uiState.homePeriod == HomePeriod.TODAY) {
                             "Each second counted once"
+                        } else {
+                            "${activeSummary.trackedDaysCount} of ${activeSummary.totalDaysInPeriod} days tracked"
                         },
                         modifier = Modifier.weight(1f),
                         onClick = onOpenAppsTab,
@@ -322,7 +355,11 @@ fun TodayScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = if (uiState.todayShowWeek) "Hourly rhythm (week total)" else "Hourly breakdown",
+                            text = when (uiState.homePeriod) {
+                                HomePeriod.TODAY -> "Hourly breakdown"
+                                HomePeriod.WEEK -> "Hourly rhythm (week total)"
+                                HomePeriod.MONTH -> "Hourly rhythm (month total)"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -433,26 +470,26 @@ fun TodayScreen(
 
     // Hour inspection modal bottom sheet
     inspectedHour?.let { hour ->
-        val inspectVisits = remember(uiState.allVisits, uiState.todayDate, hour, uiState.todayShowWeek) {
-            if (!uiState.todayShowWeek) {
-                UsageAggregator.visitsForHour(
+        val inspectVisits = remember(uiState.allVisits, uiState.todayDate, hour, uiState.homePeriod) {
+            when (uiState.homePeriod) {
+                HomePeriod.TODAY -> UsageAggregator.visitsForHour(
                     visits = uiState.allVisits,
                     date = uiState.todayDate,
                     hour = hour,
                     clock = uiState.clock,
                 )
-            } else {
-                val (weekStart, weekEnd) = UsageAggregator.dateRangeForFilter(
-                    uiState.todayDate,
-                    com.example.timeback.domain.RangeFilter.WEEK,
-                )
-                val combined = mutableListOf<Pair<EffectiveVisit, Long>>()
-                var cursor = weekStart
-                while (!cursor.isAfter(weekEnd)) {
-                    combined.addAll(UsageAggregator.visitsForHour(uiState.allVisits, cursor, hour, uiState.clock))
-                    cursor = cursor.plusDays(1)
+                HomePeriod.WEEK, HomePeriod.MONTH -> {
+                    val filter = if (uiState.homePeriod == HomePeriod.WEEK) RangeFilter.WEEK else RangeFilter.MONTH
+                    val (periodStart, periodEnd) = UsageAggregator.dateRangeForFilter(uiState.todayDate, filter)
+                    val endCap = minOf(periodEnd, uiState.todayDate)
+                    val combined = mutableListOf<Pair<EffectiveVisit, Long>>()
+                    var cursor = periodStart
+                    while (!cursor.isAfter(endCap)) {
+                        combined.addAll(UsageAggregator.visitsForHour(uiState.allVisits, cursor, hour, uiState.clock))
+                        cursor = cursor.plusDays(1)
+                    }
+                    combined.sortedByDescending { it.first.startMs }
                 }
-                combined.sortedByDescending { it.first.startMs }
             }
         }
 
@@ -477,6 +514,16 @@ fun TodayScreen(
                     inspectVisits.take(25).forEach { (visit, overlapMs) ->
                         val name = uiState.appsMap[visit.packageName]?.displayName
                             ?: visit.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                        val timeRangeText = "${formatTimeWithSeconds(visit.startMs)} – ${formatTimeWithSeconds(visit.endMs)}"
+                        val visitTimestampText = if (uiState.homePeriod == HomePeriod.TODAY) {
+                            timeRangeText
+                        } else {
+                            val datePrefix = Instant.ofEpochMilli(visit.startMs)
+                                .atZone(uiState.currentZoneId)
+                                .toLocalDate()
+                                .format(shortRangeFormatter)
+                            "$datePrefix · $timeRangeText"
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -499,7 +546,7 @@ fun TodayScreen(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        text = "${formatTimeWithSeconds(visit.startMs)} – ${formatTimeWithSeconds(visit.endMs)}",
+                                        text = visitTimestampText,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -565,11 +612,12 @@ private fun HeroDistractionCard(
     totalMs: Long,
     distractionSharePercent: Int,
     budgetMinutes: Int?,
-    isWeekly: Boolean,
+    period: HomePeriod,
     trackedDays: Int,
     onChooseDistractions: () -> Unit,
     onEditBudget: () -> Unit,
 ) {
+    val isToday = period == HomePeriod.TODAY
     val distractionMin = TimeFormatting.roundMsToMinutes(distractionMs)
     val isOver = budgetMinutes != null && hasClassifiedApps && distractionMin > budgetMinutes
     val progress = when {
@@ -617,7 +665,11 @@ private fun HeroDistractionCard(
                     }
                 } else {
                     Text(
-                        text = if (isWeekly) "Weekly distraction time" else "Distraction time",
+                        text = when (period) {
+                            HomePeriod.TODAY -> "Distraction time"
+                            HomePeriod.WEEK -> "Weekly distraction time"
+                            HomePeriod.MONTH -> "Monthly distraction time"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -631,7 +683,7 @@ private fun HeroDistractionCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!isWeekly) {
+                    if (isToday) {
                         if (budgetMinutes != null) {
                             val delta = budgetMinutes - distractionMin
                             val stateText = if (delta >= 0L) {
@@ -656,19 +708,26 @@ private fun HeroDistractionCard(
                                 Text("Set daily budget")
                             }
                         }
-                    } else {
-                        val avgMin = TimeFormatting.roundMsToMinutes(distractionMs / trackedDays.coerceAtLeast(1))
+                    } else if (trackedDays > 0) {
+                        val avgMin = TimeFormatting.roundMsToMinutes(distractionMs / trackedDays)
+                        val daysLabel = if (trackedDays == 1) "day" else "days"
                         Text(
-                            text = "Avg $avgMin min/day across $trackedDays days",
+                            text = "Avg $avgMin min/day across $trackedDays $daysLabel",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium,
+                        )
+                    } else {
+                        Text(
+                            text = "No tracked days in this period yet",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             }
 
-            if (hasClassifiedApps && !isWeekly) {
+            if (hasClassifiedApps && isToday) {
                 Spacer(modifier = Modifier.width(12.dp))
                 val ringTitle = if (budgetMinutes != null) {
                     val delta = budgetMinutes - distractionMin

@@ -160,13 +160,16 @@ fun MainNavigation(
                     when (selectedTab) {
                         TopDestination.TODAY -> TodayScreen(
                             uiState = uiState,
-                            onSelectShowWeek = viewModel::selectTodayShowWeek,
+                            onSelectHomePeriod = viewModel::selectHomePeriod,
                             onRefreshNow = viewModel::syncNow,
                             onOpenUsageAccessSettings = {
                                 context.startActivity(viewModel.openUsageAccessIntent())
                             },
                             onResumeTracking = viewModel::resumeTracking,
-                            onOpenAppsTab = { selectedTab = TopDestination.APPS },
+                            onOpenAppsTab = {
+                                viewModel.syncAppsFilterFromHome(uiState.homePeriod)
+                                selectedTab = TopDestination.APPS
+                            },
                             onOpenAppDetail = { pkg -> backStack.add(AppDetailRoute(pkg)) },
                             onSaveBudget = viewModel::setDailyBudget,
                             onOverrideVisit = viewModel::overrideVisit,

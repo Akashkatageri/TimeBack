@@ -274,18 +274,77 @@ object UsageAggregator {
         consentStartMs: Long?,
         nowMs: Long,
     ): TimeRegainedSummary? {
-        if (consentStartMs == null) return null
         val (thisWeekStart, _) = dateRangeForFilter(today, RangeFilter.WEEK)
-        val prevWeekStart = thisWeekStart.minusWeeks(1)
-        val prevWeekEnd = thisWeekStart.minusDays(1)
+        return computePeriodTimeRegained(
+            visits = visits,
+            appLabels = appLabels,
+            gaps = gaps,
+            clock = clock,
+            today = today,
+            currentStart = thisWeekStart,
+            prevStart = thisWeekStart.minusWeeks(1),
+            prevEnd = thisWeekStart.minusDays(1),
+            prevDays = 7,
+            samePaceHeadline = "Same daily pace as last week",
+            consentStartMs = consentStartMs,
+            nowMs = nowMs,
+        )
+    }
+
+    /**
+     * Computes "Time regained" between this month's daily average (up to today) and the
+     * previous complete month's daily average, only when both have clean coverage.
+     */
+    fun computeMonthlyTimeRegained(
+        visits: List<EffectiveVisit>,
+        appLabels: Map<String, Pair<String, AppLabel>>,
+        gaps: List<ComputedGap>,
+        clock: ReportingClock,
+        today: LocalDate,
+        consentStartMs: Long?,
+        nowMs: Long,
+    ): TimeRegainedSummary? {
+        val currentYm = YearMonth.from(today)
+        val prevYm = currentYm.minusMonths(1)
+        return computePeriodTimeRegained(
+            visits = visits,
+            appLabels = appLabels,
+            gaps = gaps,
+            clock = clock,
+            today = today,
+            currentStart = currentYm.atDay(1),
+            prevStart = prevYm.atDay(1),
+            prevEnd = prevYm.atEndOfMonth(),
+            prevDays = prevYm.lengthOfMonth(),
+            samePaceHeadline = "Same daily pace as last month",
+            consentStartMs = consentStartMs,
+            nowMs = nowMs,
+        )
+    }
+
+    private fun computePeriodTimeRegained(
+        visits: List<EffectiveVisit>,
+        appLabels: Map<String, Pair<String, AppLabel>>,
+        gaps: List<ComputedGap>,
+        clock: ReportingClock,
+        today: LocalDate,
+        currentStart: LocalDate,
+        prevStart: LocalDate,
+        prevEnd: LocalDate,
+        prevDays: Int,
+        samePaceHeadline: String,
+        consentStartMs: Long?,
+        nowMs: Long,
+    ): TimeRegainedSummary? {
+        if (consentStartMs == null) return null
 
         val prevSummary = summarizePeriod(
             visits = visits,
             appLabels = appLabels,
             gaps = gaps,
             clock = clock,
-            startDate = prevWeekStart,
-            endDate = prevWeekEnd,
+            startDate = prevStart,
+            endDate = prevEnd,
             consentStartMs = consentStartMs,
             nowMs = nowMs,
         )
@@ -296,17 +355,16 @@ object UsageAggregator {
             appLabels = appLabels,
             gaps = gaps,
             clock = clock,
-            startDate = thisWeekStart,
+            startDate = currentStart,
             endDate = today,
             consentStartMs = consentStartMs,
             nowMs = nowMs,
         )
         if (thisSummary.hasAnyGap || !thisSummary.hasClassifiedApps) return null
 
-        val thisDays = (ChronoUnit.DAYS.between(thisWeekStart, today).toInt() + 1).coerceAtLeast(1)
-        val prevDays = 7
+        val thisDays = (ChronoUnit.DAYS.between(currentStart, today).toInt() + 1).coerceAtLeast(1)
 
-        val prevAvgMs = prevSummary.distractionMs / prevDays
+        val prevAvgMs = prevSummary.distractionMs / prevDays.coerceAtLeast(1)
         val thisAvgMs = thisSummary.distractionMs / thisDays
         val prevAvgMin = TimeFormatting.roundMsToMinutes(prevAvgMs)
         val thisAvgMin = TimeFormatting.roundMsToMinutes(thisAvgMs)
@@ -315,7 +373,7 @@ object UsageAggregator {
         val headline = when {
             delta > 0L -> "$delta min less per day"
             delta < 0L -> "${abs(delta)} min more per day"
-            else -> "Same daily pace as last week"
+            else -> samePaceHeadline
         }
 
         return TimeRegainedSummary(

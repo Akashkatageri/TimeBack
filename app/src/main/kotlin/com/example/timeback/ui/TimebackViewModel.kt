@@ -12,6 +12,7 @@ import com.example.timeback.domain.AppPeriodSummary
 import com.example.timeback.domain.AppSortOrder
 import com.example.timeback.domain.ComputedGap
 import com.example.timeback.domain.EffectiveVisit
+import com.example.timeback.domain.HomePeriod
 import com.example.timeback.domain.PeriodSummary
 import com.example.timeback.domain.RangeFilter
 import com.example.timeback.domain.RecapCalendarEngine
@@ -36,7 +37,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 data class FilterState(
-    val todayShowWeek: Boolean = false,
+    val homePeriod: HomePeriod = HomePeriod.TODAY,
     val appsRangeFilter: RangeFilter = RangeFilter.DAY,
     val appsAnchorDate: LocalDate = LocalDate.now(),
     val appsSearchQuery: String = "",
@@ -53,8 +54,10 @@ data class TimebackUiState(
     val todayDate: LocalDate = LocalDate.now(),
     val todaySummary: PeriodSummary? = null,
     val weekSummary: PeriodSummary? = null,
-    val todayShowWeek: Boolean = false,
+    val monthSummary: PeriodSummary? = null,
+    val homePeriod: HomePeriod = HomePeriod.TODAY,
     val timeRegained: TimeRegainedSummary? = null,
+    val monthlyTimeRegained: TimeRegainedSummary? = null,
     val dailyBudgetMinutes: Int? = null,
     val budgetAlertEnabled: Boolean = false,
     val recapRemindersEnabled: Boolean = false,
@@ -164,7 +167,29 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             nowMs = nowMs,
         )
 
+        val (monthStart, monthEnd) = UsageAggregator.dateRangeForFilter(today, RangeFilter.MONTH)
+        val monthSummary = UsageAggregator.summarizePeriod(
+            visits = snapshot.visits,
+            appLabels = appLabelMap,
+            gaps = snapshot.gaps,
+            clock = clock,
+            startDate = monthStart,
+            endDate = monthEnd,
+            consentStartMs = snapshot.settings.consentGrantedAtMs,
+            nowMs = nowMs,
+        )
+
         val timeRegained = UsageAggregator.computeWeeklyTimeRegained(
+            visits = snapshot.visits,
+            appLabels = appLabelMap,
+            gaps = snapshot.gaps,
+            clock = clock,
+            today = today,
+            consentStartMs = snapshot.settings.consentGrantedAtMs,
+            nowMs = nowMs,
+        )
+
+        val monthlyTimeRegained = UsageAggregator.computeMonthlyTimeRegained(
             visits = snapshot.visits,
             appLabels = appLabelMap,
             gaps = snapshot.gaps,
@@ -230,8 +255,10 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             todayDate = today,
             todaySummary = todaySummary,
             weekSummary = weekSummary,
-            todayShowWeek = f.todayShowWeek,
+            monthSummary = monthSummary,
+            homePeriod = f.homePeriod,
             timeRegained = timeRegained,
+            monthlyTimeRegained = monthlyTimeRegained,
             dailyBudgetMinutes = snapshot.settings.dailyBudgetMinutes,
             budgetAlertEnabled = snapshot.settings.budgetAlertEnabled,
             recapRemindersEnabled = snapshot.settings.recapRemindersEnabled,
@@ -313,8 +340,20 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun selectTodayShowWeek(showWeek: Boolean) {
-        filters.value = filters.value.copy(todayShowWeek = showWeek)
+    fun selectHomePeriod(period: HomePeriod) {
+        filters.value = filters.value.copy(homePeriod = period)
+    }
+
+    fun syncAppsFilterFromHome(period: HomePeriod) {
+        val range = when (period) {
+            HomePeriod.TODAY -> RangeFilter.DAY
+            HomePeriod.WEEK -> RangeFilter.WEEK
+            HomePeriod.MONTH -> RangeFilter.MONTH
+        }
+        filters.value = filters.value.copy(
+            appsRangeFilter = range,
+            appsAnchorDate = uiState.value.todayDate,
+        )
     }
 
     fun setAppsRangeFilter(filter: RangeFilter) {

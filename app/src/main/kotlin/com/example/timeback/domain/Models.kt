@@ -22,6 +22,12 @@ enum class RangeFilter {
     YEAR,
 }
 
+enum class HomePeriod {
+    TODAY,
+    WEEK,
+    MONTH,
+}
+
 enum class AppSortOrder {
     TIME_DESC,
     VISITS_DESC,

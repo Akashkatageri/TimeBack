@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -60,12 +61,32 @@ class TimebackUiInstrumentedTest {
             }
             composeRule.onNodeWithText("Demo mode").assertIsDisplayed()
             composeRule.onNodeWithText("Distraction time").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("home_period_week").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Weekly distraction time").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Weekly distraction time").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("home_period_month").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Monthly distraction time").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Monthly distraction time").assertIsDisplayed()
+            composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Hourly rhythm (month total)"))
+            composeRule.onNodeWithText("Hourly rhythm (month total)").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("today_list").performScrollToIndex(0)
+            composeRule.onNodeWithTag("home_period_today").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Distraction time").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Top three distractions"))
             composeRule.onNodeWithText("Top three distractions").assertIsDisplayed()
 
             composeRule.onNodeWithText("Apps").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("All apps").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("ReelStream").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("ReelStream").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {

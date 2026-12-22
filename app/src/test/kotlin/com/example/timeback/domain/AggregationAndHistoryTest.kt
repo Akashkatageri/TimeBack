@@ -71,6 +71,66 @@ class AggregationAndHistoryTest {
     }
 
     @Test
+    fun timeRegained_monthlyAverageComparison() {
+        val novStart = LocalDate.of(2026, 11, 1)
+        val decStart = LocalDate.of(2026, 12, 1)
+        val today = LocalDate.of(2026, 12, 10)
+        val consentStartMs = novStart.atStartOfDay(zone).toInstant().toEpochMilli() - 10_000L
+        val nowMs = today.atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val visits = mutableListOf<EffectiveVisit>()
+        // Complete November (30 days): 100 min/day distractions
+        for (i in 0 until 30) {
+            val d = novStart.plusDays(i.toLong())
+            val start = d.atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+            visits.add(
+                EffectiveVisit(
+                    id = "nov_$i",
+                    packageName = "com.scroll",
+                    startMs = start,
+                    endMs = start + 100L * 60_000L,
+                    reportingDate = d.toString(),
+                    zoneId = "UTC",
+                    appliedAppLabel = AppLabel.DISTRACTION,
+                    sessionOverrideLabel = null,
+                )
+            )
+        }
+        // December days 1..10: 80 min/day distractions
+        for (i in 0 until 10) {
+            val d = decStart.plusDays(i.toLong())
+            val start = d.atTime(20, 0).atZone(zone).toInstant().toEpochMilli()
+            visits.add(
+                EffectiveVisit(
+                    id = "dec_$i",
+                    packageName = "com.scroll",
+                    startMs = start,
+                    endMs = start + 80L * 60_000L,
+                    reportingDate = d.toString(),
+                    zoneId = "UTC",
+                    appliedAppLabel = AppLabel.DISTRACTION,
+                    sessionOverrideLabel = null,
+                )
+            )
+        }
+
+        val regained = UsageAggregator.computeMonthlyTimeRegained(
+            visits = visits,
+            appLabels = mapOf("com.scroll" to ("Scroll" to AppLabel.DISTRACTION)),
+            gaps = emptyList(),
+            clock = clock,
+            today = today,
+            consentStartMs = consentStartMs,
+            nowMs = nowMs,
+        )
+
+        assertEquals(20L, regained?.deltaMinutesPerDay)
+        assertEquals(80L, regained?.currentAvgMinutesPerDay)
+        assertEquals(100L, regained?.previousAvgMinutesPerDay)
+        assertEquals("20 min less per day", regained?.headline)
+    }
+
+    @Test
     fun widgetSnapshot_neverShowsYesterdaysTotalAsTodays() {
         val yesterdaySnapshot = WidgetSnapshot(
             reportingDate = "2026-12-14",
