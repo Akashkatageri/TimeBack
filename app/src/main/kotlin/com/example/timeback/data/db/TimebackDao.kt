@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.TypeConverter
 import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.GapReason
+import com.example.timeback.domain.LockEventType
 import com.example.timeback.domain.RecapKind
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.abs
@@ -30,6 +31,12 @@ class TimebackConverters {
 
     @TypeConverter
     fun toRecapKind(value: String): RecapKind = RecapKind.valueOf(value)
+
+    @TypeConverter
+    fun fromLockEventType(value: LockEventType): String = value.name
+
+    @TypeConverter
+    fun toLockEventType(value: String): LockEventType = LockEventType.valueOf(value)
 }
 
 @Dao
@@ -177,6 +184,28 @@ interface TimebackDao {
     @Query("UPDATE recaps SET notificationSentAtMs = :sentAtMs WHERE editionKey = :editionKey")
     suspend fun markRecapNotificationSent(editionKey: String, sentAtMs: Long)
 
+    // Social Lock rolling windows & events
+    @Query("SELECT * FROM social_lock_windows WHERE endMs > :sinceMs ORDER BY startMs ASC")
+    fun observeLockWindowsSince(sinceMs: Long): Flow<List<SocialLockWindowEntity>>
+
+    @Query("SELECT * FROM social_lock_windows WHERE endMs > :sinceMs ORDER BY startMs ASC")
+    suspend fun getLockWindowsSince(sinceMs: Long): List<SocialLockWindowEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLockWindow(window: SocialLockWindowEntity)
+
+    @Query("DELETE FROM social_lock_windows WHERE endMs < :cutoffMs")
+    suspend fun pruneLockWindowsBefore(cutoffMs: Long)
+
+    @Query("SELECT * FROM social_lock_events WHERE timestampMs >= :sinceMs ORDER BY timestampMs DESC")
+    fun observeLockEventsSince(sinceMs: Long): Flow<List<SocialLockEventEntity>>
+
+    @Insert
+    suspend fun insertLockEvent(event: SocialLockEventEntity)
+
+    @Query("DELETE FROM social_lock_events WHERE timestampMs < :cutoffMs")
+    suspend fun pruneLockEventsBefore(cutoffMs: Long)
+
     // Delete all user data
     @Query("DELETE FROM app_visits")
     suspend fun deleteAllVisits()
@@ -196,6 +225,12 @@ interface TimebackDao {
     @Query("DELETE FROM recaps")
     suspend fun deleteAllRecaps()
 
+    @Query("DELETE FROM social_lock_windows")
+    suspend fun deleteAllLockWindows()
+
+    @Query("DELETE FROM social_lock_events")
+    suspend fun deleteAllLockEvents()
+
     @Transaction
     suspend fun deleteAllTrackingData() {
         deleteAllVisits()
@@ -204,5 +239,7 @@ interface TimebackDao {
         deleteAllGaps()
         deleteAllRecaps()
         deleteAllTimeZoneRules()
+        deleteAllLockWindows()
+        deleteAllLockEvents()
     }
 }

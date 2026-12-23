@@ -20,4 +20,7 @@ data class RecapStoryRoute(
 ) : NavKey
 
 @Serializable
+data object AppLockSettingsRoute : NavKey
+
+@Serializable
 data object RootShellRoute : NavKey

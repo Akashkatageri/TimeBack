@@ -41,10 +41,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.ui.TimebackUiState
 import com.example.timeback.ui.components.BudgetEditDialog
 import com.example.timeback.ui.components.formatShortTime
+import com.example.timeback.ui.lock.ManualPasswordTextField
 import com.example.timeback.update.OtaUpdateState
 import java.time.ZoneId
 
@@ -65,7 +67,9 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (version: String, downloadUrl: String, sizeBytes: Long, notes: String) -> Unit,
     onInstallUpdate: (apkPath: String) -> Unit,
-    onDeleteAllData: () -> Unit,
+    onOpenAppLockSettings: () -> Unit,
+    onVerifyLockPassword: (String) -> Boolean,
+    onDeleteAllData: (verifiedPassword: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -73,6 +77,8 @@ fun SettingsScreen(
     var showZonePicker by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deletePasswordInput by remember { mutableStateOf("") }
+    var deletePasswordError by remember { mutableStateOf<String?>(null) }
     var pendingPermissionTarget by remember { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -166,6 +172,39 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (uiState.syncInProgress) "Syncing..." else "Sync usage now")
+                }
+            }
+        }
+
+        // Social Media App Lock Card
+        item {
+            SectionCard(title = "Social App Lock") {
+                val cfg = uiState.socialLockConfig
+                val remMin = TimeFormatting.roundMsToMinutes(uiState.socialLockStats.remainingThisHourMs)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Social Media Guard", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = when {
+                                cfg.enabled && uiState.socialLockPermissions.allRequiredGranted ->
+                                    "On · ${remMin}m / ${cfg.hourlyCapMinutes}m left this hour · WhatsApp excluded"
+                                cfg.enabled -> "Paused · Reconnect Accessibility / Overlay"
+                                else -> "Off · Lock IG, FB, Reddit, X & YT Shorts with 20+ char password"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (cfg.enabled && !uiState.socialLockPermissions.allRequiredGranted) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenAppLockSettings) {
+                        Text("Configure")
+                    }
                 }
             }
         }
@@ -486,17 +525,42 @@ fun SettingsScreen(
     }
 
     if (showDeleteConfirm) {
+        val lockNeedsPassword = uiState.socialLockConfig.enabled && uiState.socialLockConfig.hasPassword
         AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
+            onDismissRequest = {
+                showDeleteConfirm = false
+                deletePasswordInput = ""
+                deletePasswordError = null
+            },
             title = { Text("Delete all Timeback data?") },
             text = {
-                Text("This permanently clears all visit history, app labels, recaps, widget snapshots, and pending alerts, and stops tracking.")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("This permanently clears all visit history, app labels, recaps, widget snapshots, and pending alerts, and stops tracking.")
+                    if (lockNeedsPassword) {
+                        ManualPasswordTextField(
+                            value = deletePasswordInput,
+                            onValueChange = {
+                                deletePasswordInput = it
+                                deletePasswordError = null
+                            },
+                            label = "Enter App Lock password to delete",
+                            errorMessage = deletePasswordError,
+                            onPasteAttempted = { deletePasswordError = it },
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteAllData()
-                        showDeleteConfirm = false
+                        if (lockNeedsPassword && !onVerifyLockPassword(deletePasswordInput)) {
+                            deletePasswordError = "Incorrect App Lock password."
+                        } else {
+                            onDeleteAllData(if (lockNeedsPassword) deletePasswordInput else null)
+                            showDeleteConfirm = false
+                            deletePasswordInput = ""
+                            deletePasswordError = null
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -507,7 +571,13 @@ fun SettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        deletePasswordInput = ""
+                        deletePasswordError = null
+                    },
+                ) {
                     Text("Cancel")
                 }
             },

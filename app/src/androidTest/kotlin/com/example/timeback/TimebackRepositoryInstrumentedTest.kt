@@ -11,9 +11,13 @@ import com.example.timeback.data.UsageSource
 import com.example.timeback.data.db.TimebackDatabase
 import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.GapReason
+import com.example.timeback.domain.LockEventType
 import com.example.timeback.domain.RawEventType
 import com.example.timeback.domain.RawUsageEvent
+import com.example.timeback.domain.SocialLockConfig
+import com.example.timeback.domain.SocialUsageInterval
 import com.example.timeback.domain.UsageAggregator
+import com.example.timeback.domain.YouTubeLockMode
 import com.example.timeback.widget.WidgetSnapshotStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -202,6 +206,48 @@ class TimebackRepositoryInstrumentedTest {
         val clearedWidget = WidgetSnapshotStore.load(context, LocalDate.of(2026, 12, 15).toString())
         assertEquals(0L, clearedWidget.totalMinutes)
         assertEquals(0L, clearedWidget.distractionMinutes)
+    }
+
+    @Test
+    fun socialLock_sharedQuota_tamperDeleteProtection_andStats() = runTest {
+        val repo = createRepo()
+        val password = "stay focused outside infinite feeds"
+        repo.saveSocialLockPassword(password)
+        repo.updateSocialLockConfig(
+            SocialLockConfig(
+                enabled = true,
+                hasPassword = true,
+                hourlyCapMinutes = 10,
+                lockedPackages = setOf("com.instagram.android", "com.whatsapp"), // WhatsApp must be filtered out
+                youtubeLockMode = YouTubeLockMode.SHORTS_ONLY,
+                chromeSocialGuardEnabled = true,
+            )
+        )
+
+        repo.recordLockEvent("com.instagram.android", LockEventType.INTERCEPTED)
+        repo.recordLockEvent("com.instagram.android", LockEventType.OPENED_CHROME)
+        repo.recordLockWindow(
+            SocialUsageInterval(
+                id = "win_1",
+                packageName = "com.instagram.android",
+                startMs = fakeNowMs - 15L * 60_000L,
+                endMs = fakeNowMs - 10L * 60_000L,
+            )
+        )
+
+        val snap = repo.stateFlow.first()
+        assertFalse("com.whatsapp" in snap.settings.socialLockedPackages)
+        assertTrue("com.instagram.android" in snap.settings.socialLockedPackages)
+        assertEquals(1, snap.socialLockStats.interceptedTodayCount)
+        assertEquals(1, snap.socialLockStats.chromeRedirectTodayCount)
+        assertEquals(5L * 60_000L, snap.socialLockStats.remainingThisHourMs)
+
+        // Delete all data is blocked without valid App Lock password while enabled
+        assertFalse(repo.deleteAllData(verifiedLockPassword = "wrong password attempt!!"))
+        assertTrue(prefs.current().socialLockEnabled)
+
+        assertTrue(repo.deleteAllData(verifiedLockPassword = password))
+        assertFalse(prefs.current().socialLockEnabled)
     }
 
     private class FakeUsageSource : UsageSource {

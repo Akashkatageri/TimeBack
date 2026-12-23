@@ -20,8 +20,11 @@ object TimebackNotifications {
     const val CHANNEL_BUDGET = "timeback_budget_alerts"
     const val CHANNEL_RECAPS = "timeback_recap_reminders"
     const val CHANNEL_UPDATES = "timeback_ota_updates"
+    const val CHANNEL_LOCK_SESSION = "timeback_lock_sessions"
     const val BUDGET_NOTIFICATION_ID = 9001
     const val OTA_NOTIFICATION_ID = 9002
+    const val LOCK_SESSION_NOTIFICATION_ID = 9003
+    const val LOCK_WARNING_NOTIFICATION_ID = 9004
 
     const val EXTRA_NAV_TARGET = "timeback_nav_target"
     const val EXTRA_EDITION_KEY = "timeback_edition_key"
@@ -55,9 +58,17 @@ object TimebackNotifications {
         ).apply {
             description = "Notifies when an automatic OTA update APK has finished downloading."
         }
+        val lockSessionChannel = NotificationChannel(
+            CHANNEL_LOCK_SESSION,
+            "Social App Lock timers",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Shows remaining unlocked social media session countdown."
+        }
         manager.createNotificationChannel(budgetChannel)
         manager.createNotificationChannel(recapChannel)
         manager.createNotificationChannel(updateChannel)
+        manager.createNotificationChannel(lockSessionChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -159,6 +170,36 @@ object TimebackNotifications {
             .build()
         NotificationManagerCompat.from(context).notify(OTA_NOTIFICATION_ID, notification)
         return true
+    }
+
+    fun sendSocialLockTimerNotification(
+        context: Context,
+        appName: String,
+        remainingSeconds: Long,
+        oneMinuteWarning: Boolean = false,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        ensureChannels(context)
+        val mins = remainingSeconds / 60L
+        val secs = remainingSeconds % 60L
+        val timeText = String.format(java.util.Locale.US, "%d:%02d left", mins, secs)
+        val title = if (oneMinuteWarning) {
+            "1 minute left in $appName"
+        } else {
+            "$appName unlocked ($timeText)"
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_LOCK_SESSION)
+            .setSmallIcon(R.drawable.ic_timeback_notification)
+            .setContentTitle(title)
+            .setContentText("Auto-closes when your session timer reaches 0:00.")
+            .setOngoing(true)
+            .setOnlyAlertOnce(!oneMinuteWarning)
+            .build()
+        NotificationManagerCompat.from(context).notify(LOCK_SESSION_NOTIFICATION_ID, notification)
+    }
+
+    fun cancelSocialLockTimerNotification(context: Context) {
+        NotificationManagerCompat.from(context).cancel(LOCK_SESSION_NOTIFICATION_ID)
     }
 
     fun cancelAllNotifications(context: Context) {

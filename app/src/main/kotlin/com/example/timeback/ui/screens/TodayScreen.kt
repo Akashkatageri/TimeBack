@@ -83,6 +83,7 @@ fun TodayScreen(
     onSaveBudget: (Int?) -> Unit,
     onOverrideVisit: (visitId: String, label: AppLabel?) -> Unit,
     onInstallUpdate: (apkPath: String) -> Unit,
+    onOpenAppLockSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeSummary = when (uiState.homePeriod) {
@@ -199,6 +200,28 @@ fun TodayScreen(
                     message = "Downloaded automatically via OTA. Tap to install.",
                     actionLabel = "Install",
                     onAction = { onInstallUpdate(readyUpdate.apkPath) },
+                )
+            }
+        }
+
+        if (uiState.socialLockConfig.enabled && !uiState.socialLockPermissions.allRequiredGranted) {
+            item {
+                StatusBannerCard(
+                    title = "Social App Lock paused",
+                    message = "Accessibility or Overlay permission was revoked or turned off. Reconnect to keep locking social apps.",
+                    actionLabel = "Fix lock",
+                    onAction = onOpenAppLockSettings,
+                    isWarning = true,
+                )
+            }
+        } else if (uiState.socialLockConfig.enabled) {
+            item {
+                val remMin = TimeFormatting.roundMsToMinutes(uiState.socialLockStats.remainingThisHourMs)
+                StatusBannerCard(
+                    title = "Social App Lock active",
+                    message = "${remMin}m / ${uiState.socialLockConfig.hourlyCapMinutes}m left this rolling hour · ${uiState.socialLockStats.interceptedTodayCount} opens stopped today",
+                    actionLabel = "App Lock",
+                    onAction = onOpenAppLockSettings,
                 )
             }
         }

@@ -1,12 +1,21 @@
 # Timeback
 
-**Timeback** is a privacy-first, offline native Android app (Android 10+) that tracks foreground app sessions using `UsageStatsManager`, separates intentional use from distractions (including per-visit overrides), provides 2×1 and compact top-distractions Glance home screen widgets, turns each month and year into a 5-card personal recap story, and supports **automatic OTA updates** from GitHub Releases.
+**Timeback** is a privacy-first, offline native Android app (Android 10+) that tracks foreground app sessions using `UsageStatsManager`, tracks **Today**, **This Week**, and **This Month** usage on the home tab, enforces a **Social Media App Lock** (excluding WhatsApp) with long-password friction, Chrome web nudges, and shared hourly limits, provides compact Glance widgets, builds 5-card monthly/annual recaps, and supports **automatic OTA updates** from GitHub Releases.
 
 ## Install on Another Android Device
 
 1. Open the **Releases** page on GitHub: `https://github.com/Akashkatageri/TimeBack/releases`
 2. Download the latest `Timeback-v*.apk` asset onto your Android device and tap it to install (allow **Install unknown apps** when prompted).
-3. Launch **Timeback**, grant **Usage Access** when prompted (or explore **Demo mode** first), and optionally set your distracting apps and daily budget.
+3. Launch **Timeback**, grant **Usage Access** when prompted (or explore **Demo mode** first), and optionally configure **Social App Lock** in **Settings**.
+
+## Social App Lock Setup (Sideloaded APK Notes)
+
+Inside Timeback → **Settings** → **Social App Lock** → **Configure**:
+1. Create a **minimum 20-character password** (biometrics and clipboard paste stay disabled).
+2. Enable **Accessibility Guard** and **Display over other apps**.
+   - On Android 13–17 sideloaded APKs, if the Accessibility switch is grayed out: tap **Open App Info** → **⋮ menu (top right)** → **Allow restricted settings**, then return and enable **Timeback App Lock Guard**.
+3. Pick your shared rolling hourly cap (**5 min / hr** or **10 min / hr**) across **Instagram**, **Facebook**, **Reddit**, **X (Twitter)**, and **YouTube** (`Shorts only` / `Full app` / `Off`), plus optional **Experimental Chrome Social Guard** (`instagram.com`, `facebook.com`, `reddit.com`, `x.com`, `youtube.com/shorts`). **WhatsApp** is permanently excluded.
+4. *(Google Play notice: Timeback runs strictly locally for personal sideloaded use and never stores screen text or URLs. If distributing publicly via Google Play, add prominent user disclosure and declare the [Google Play Accessibility API policy](https://support.google.com/googleplay/android-developer/answer/10964491) justification.)*
 
 ## Automatic OTA Updates
 

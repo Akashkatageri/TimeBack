@@ -19,9 +19,14 @@ import com.example.timeback.domain.RecapCalendarEngine
 import com.example.timeback.domain.RecapStoryGenerator
 import com.example.timeback.domain.RecapStoryPayload
 import com.example.timeback.domain.ReportingClock
+import com.example.timeback.domain.SocialLockConfig
+import com.example.timeback.domain.SocialLockStats
 import com.example.timeback.domain.TimeRegainedSummary
 import com.example.timeback.domain.TimeZoneRule
 import com.example.timeback.domain.UsageAggregator
+import com.example.timeback.lock.SocialLockController
+import com.example.timeback.lock.SocialLockPermissionMonitor
+import com.example.timeback.lock.SocialLockPermissionStatus
 import com.example.timeback.update.OtaUpdateManager
 import com.example.timeback.update.OtaUpdateState
 import com.example.timeback.worker.WorkScheduler
@@ -87,20 +92,28 @@ data class TimebackUiState(
     val otaLastCheckedMs: Long? = null,
     val otaUpdateState: OtaUpdateState = OtaUpdateState.Idle,
     val appVersionName: String = "1.0",
+    val socialLockConfig: SocialLockConfig = SocialLockConfig(),
+    val socialLockPermissions: SocialLockPermissionStatus = SocialLockPermissionStatus(),
+    val socialLockStats: SocialLockStats = SocialLockStats(),
+    val socialPasswordResetRequestedAtMs: Long? = null,
 )
 
 class TimebackViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TimebackRepository.getInstance(application)
     private val otaUpdateManager = OtaUpdateManager.getInstance(application)
+    private val lockController = SocialLockController.getInstance(application)
     private val filters = MutableStateFlow(FilterState())
     private val installedAppsFlow = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+    private val lockPermissionsFlow = MutableStateFlow(SocialLockPermissionMonitor.checkStatus(application))
     private val resumeTick = MutableStateFlow(0L)
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureInitialized()
             installedAppsFlow.value = repository.getInstalledUserApps()
+            lockPermissionsFlow.value = SocialLockPermissionMonitor.checkStatus(getApplication())
+            lockController.reconcileOnStartupOrResume()
             if (repository.hasUsageAccess()) {
                 WorkScheduler.schedulePeriodicSync(getApplication())
             }
@@ -115,6 +128,7 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         filters,
         installedAppsFlow,
         otaUpdateManager.state,
+        lockPermissionsFlow,
         resumeTick,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -124,7 +138,8 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         @Suppress("UNCHECKED_CAST")
         val installed = values[3] as List<Pair<String, String>>
         val otaState = values[4] as OtaUpdateState
-        buildUiState(snapshot, syncing, f, installed, otaState)
+        val lockPerms = values[5] as SocialLockPermissionStatus
+        buildUiState(snapshot, syncing, f, installed, otaState, lockPerms)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -137,6 +152,7 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         f: FilterState,
         installed: List<Pair<String, String>>,
         otaState: OtaUpdateState,
+        lockPerms: SocialLockPermissionStatus,
     ): TimebackUiState {
         val nowMs = System.currentTimeMillis()
         val clock = snapshot.reportingClock
@@ -288,11 +304,17 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             otaLastCheckedMs = snapshot.settings.otaLastCheckedMs,
             otaUpdateState = otaState,
             appVersionName = otaUpdateManager.currentAppVersionName(),
+            socialLockConfig = snapshot.settings.toSocialLockConfig(),
+            socialLockPermissions = lockPerms,
+            socialLockStats = snapshot.socialLockStats,
+            socialPasswordResetRequestedAtMs = snapshot.settings.socialPasswordResetRequestedAtMs,
         )
     }
 
     fun onLifecycleResume() {
         resumeTick.value = System.currentTimeMillis()
+        lockPermissionsFlow.value = SocialLockPermissionMonitor.checkStatus(getApplication())
+        lockController.reconcileOnStartupOrResume()
         viewModelScope.launch(Dispatchers.IO) {
             installedAppsFlow.value = repository.getInstalledUserApps()
             val hasAccess = repository.hasUsageAccess()
@@ -451,13 +473,54 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun deleteAllData() {
+    fun deleteAllData(verifiedLockPassword: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             otaUpdateManager.clearCachedUpdates()
-            repository.deleteAllData()
-            filters.value = FilterState(appsAnchorDate = LocalDate.now())
+            if (repository.deleteAllData(verifiedLockPassword)) {
+                filters.value = FilterState(appsAnchorDate = LocalDate.now())
+            }
         }
     }
+
+    fun verifySocialLockPassword(candidate: String): Boolean {
+        return repository.verifySocialLockPassword(candidate)
+    }
+
+    fun saveSocialLockPassword(newPassword: String, enableLock: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.saveSocialLockPassword(newPassword)
+            if (enableLock) {
+                val cfg = uiState.value.socialLockConfig.copy(enabled = true, hasPassword = true)
+                repository.updateSocialLockConfig(cfg)
+            }
+        }
+    }
+
+    fun updateSocialLockConfig(config: SocialLockConfig) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateSocialLockConfig(config)
+        }
+    }
+
+    fun requestSocialPasswordReset() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.requestSocialPasswordReset()
+        }
+    }
+
+    fun cancelSocialPasswordReset() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.cancelSocialPasswordReset()
+        }
+    }
+
+    fun openAccessibilitySettingsIntent() = SocialLockPermissionMonitor.buildAccessibilitySettingsIntent()
+
+    fun openOverlayPermissionIntent() = SocialLockPermissionMonitor.buildOverlayPermissionIntent(getApplication())
+
+    fun openAppDetailsIntent() = SocialLockPermissionMonitor.buildAppDetailsSettingsIntent(getApplication())
+
+    fun openBatteryOptimizationIntent() = SocialLockPermissionMonitor.buildBatteryOptimizationSettingsIntent(getApplication())
 
     fun setOtaAutoDownloadEnabled(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {

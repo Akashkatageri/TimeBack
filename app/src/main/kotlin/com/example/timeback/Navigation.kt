@@ -35,6 +35,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.example.timeback.domain.RecapStoryPayload
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.ui.TimebackViewModel
+import com.example.timeback.ui.lock.AppLockSettingsScreen
 import com.example.timeback.ui.screens.AppDetailScreen
 import com.example.timeback.ui.screens.AppsScreen
 import com.example.timeback.ui.screens.FirstSessionScreen
@@ -174,6 +175,7 @@ fun MainNavigation(
                             onSaveBudget = viewModel::setDailyBudget,
                             onOverrideVisit = viewModel::overrideVisit,
                             onInstallUpdate = viewModel::installReadyUpdate,
+                            onOpenAppLockSettings = { backStack.add(AppLockSettingsRoute) },
                             modifier = Modifier.padding(innerPadding),
                         )
                         TopDestination.APPS -> AppsScreen(
@@ -224,8 +226,10 @@ fun MainNavigation(
                             onCheckForUpdates = viewModel::checkForUpdatesNow,
                             onDownloadUpdate = viewModel::downloadUpdate,
                             onInstallUpdate = viewModel::installReadyUpdate,
-                            onDeleteAllData = {
-                                viewModel.deleteAllData()
+                            onOpenAppLockSettings = { backStack.add(AppLockSettingsRoute) },
+                            onVerifyLockPassword = viewModel::verifySocialLockPassword,
+                            onDeleteAllData = { pwd ->
+                                viewModel.deleteAllData(pwd)
                                 selectedTab = TopDestination.TODAY
                             },
                             modifier = Modifier.padding(innerPadding),
@@ -243,6 +247,30 @@ fun MainNavigation(
                         viewModel.classifyApp(pkg, label, retained, name)
                     },
                     onOverrideVisit = viewModel::overrideVisit,
+                )
+            }
+
+            entry<AppLockSettingsRoute> {
+                AppLockSettingsScreen(
+                    uiState = uiState,
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpenAccessibilitySettings = {
+                        context.startActivity(viewModel.openAccessibilitySettingsIntent())
+                    },
+                    onOpenOverlaySettings = {
+                        context.startActivity(viewModel.openOverlayPermissionIntent())
+                    },
+                    onOpenAppInfoSettings = {
+                        context.startActivity(viewModel.openAppDetailsIntent())
+                    },
+                    onOpenBatterySettings = {
+                        context.startActivity(viewModel.openBatteryOptimizationIntent())
+                    },
+                    onSavePassword = { pwd, enable -> viewModel.saveSocialLockPassword(pwd, enable) },
+                    onVerifyPassword = viewModel::verifySocialLockPassword,
+                    onUpdateLockConfig = viewModel::updateSocialLockConfig,
+                    onRequestEmergencyReset = viewModel::requestSocialPasswordReset,
+                    onCancelEmergencyReset = viewModel::cancelSocialPasswordReset,
                 )
             }
 

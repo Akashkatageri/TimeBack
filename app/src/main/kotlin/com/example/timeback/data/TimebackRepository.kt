@@ -6,6 +6,8 @@ import com.example.timeback.data.db.AppClassificationEntity
 import com.example.timeback.data.db.AppVisitEntity
 import com.example.timeback.data.db.PausedIntervalEntity
 import com.example.timeback.data.db.RecapEntity
+import com.example.timeback.data.db.SocialLockEventEntity
+import com.example.timeback.data.db.SocialLockWindowEntity
 import com.example.timeback.data.db.SyncGapEntity
 import com.example.timeback.data.db.TimeZoneRuleEntity
 import com.example.timeback.data.db.TimebackDatabase
@@ -13,6 +15,7 @@ import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.ComputedGap
 import com.example.timeback.domain.EffectiveVisit
 import com.example.timeback.domain.GapReason
+import com.example.timeback.domain.LockEventType
 import com.example.timeback.domain.PeriodSummary
 import com.example.timeback.domain.RecapCalendarEngine
 import com.example.timeback.domain.RecapEditionSpec
@@ -21,11 +24,17 @@ import com.example.timeback.domain.RecapStoryGenerator
 import com.example.timeback.domain.RecapStoryPayload
 import com.example.timeback.domain.ReportingClock
 import com.example.timeback.domain.SessionBuildConfig
+import com.example.timeback.domain.SocialLockConfig
+import com.example.timeback.domain.SocialLockEngine
+import com.example.timeback.domain.SocialLockPolicy
+import com.example.timeback.domain.SocialLockStats
+import com.example.timeback.domain.SocialUsageInterval
 import com.example.timeback.domain.TimeRange
 import com.example.timeback.domain.TimeRegainedSummary
 import com.example.timeback.domain.TimeZoneRule
 import com.example.timeback.domain.UsageAggregator
 import com.example.timeback.domain.UsageSessionBuilder
+import com.example.timeback.lock.SocialPasswordHasher
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.widget.TimebackWidgetUpdater
 import com.example.timeback.widget.WidgetAppRow
@@ -55,6 +64,8 @@ data class TimebackStateSnapshot(
     val recaps: List<RecapStoryPayload>,
     val reportingClock: ReportingClock,
     val isDemo: Boolean,
+    val socialLockStats: SocialLockStats = SocialLockStats(),
+    val lockWindows: List<SocialUsageInterval> = emptyList(),
 )
 
 class TimebackRepository(
@@ -77,6 +88,11 @@ class TimebackRepository(
     private val _syncInProgress = MutableStateFlow(false)
     val syncInProgress: Flow<Boolean> = _syncInProgress
 
+    private val lockDataFlow = combine(
+        dao.observeLockWindowsSince(0L),
+        dao.observeLockEventsSince(0L),
+    ) { windows, events -> windows to events }
+
     val stateFlow: Flow<TimebackStateSnapshot> = combine(
         preferences.settings,
         dao.observeApps(),
@@ -85,6 +101,7 @@ class TimebackRepository(
         dao.observeTimeZoneRules(),
         dao.observeRecaps(),
         _demoDataset,
+        lockDataFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val settings = values[0] as TimebackSettings
@@ -99,6 +116,8 @@ class TimebackRepository(
         @Suppress("UNCHECKED_CAST")
         val recapEntities = values[5] as List<RecapEntity>
         val demo = values[6] as DemoDataset?
+        @Suppress("UNCHECKED_CAST")
+        val lockPair = values[7] as Pair<List<SocialLockWindowEntity>, List<SocialLockEventEntity>>
 
         val hasAccess = usageSource.hasUsageAccess()
         val rules = if (tzEntities.isEmpty()) {
@@ -107,9 +126,34 @@ class TimebackRepository(
             tzEntities.map { TimeZoneRule(LocalDate.parse(it.effectiveDate), ZoneId.of(it.zoneId)) }
         }
         val clock = ReportingClock(rules)
+        val nowMs = nowProvider()
+        val todayStartMs = clock.dayBoundsMs(clock.dateForInstant(nowMs)).startMs
+        val domainWindows = lockPair.first.map { it.toDomainInterval() }
+        val lockEvents = lockPair.second
+        val rollingQuota = SocialLockEngine.computeRollingQuota(
+            persistedIntervals = domainWindows,
+            activeLease = settings.activeSessionLease,
+            hourlyCapMinutes = settings.socialHourlyCapMinutes,
+            nowMs = nowMs,
+        )
+        val socialLockStats = SocialLockStats(
+            interceptedTodayCount = lockEvents.count {
+                it.timestampMs >= todayStartMs &&
+                    (it.eventType == LockEventType.INTERCEPTED || it.eventType == LockEventType.BLOCKED_QUOTA_EXHAUSTED)
+            },
+            chromeRedirectTodayCount = lockEvents.count {
+                it.timestampMs >= todayStartMs && it.eventType == LockEventType.OPENED_CHROME
+            },
+            autoClosedTodayCount = lockEvents.count {
+                it.timestampMs >= todayStartMs && it.eventType == LockEventType.EXPIRED_AUTO_CLOSED
+            },
+            usedLastHourMs = rollingQuota.usedMs,
+            remainingThisHourMs = rollingQuota.remainingMs,
+            nextRefillAtMs = rollingQuota.nextRefillAtMs,
+        )
 
         if (!hasAccess && settings.demoModeActive) {
-            val activeDemo = demo ?: DemoDataProvider.buildDemoDataset(nowProvider(), clock.currentZone(nowProvider())).also {
+            val activeDemo = demo ?: DemoDataProvider.buildDemoDataset(nowMs, clock.currentZone(nowMs)).also {
                 _demoDataset.value = it
             }
             val demoRecaps = activeDemo.recaps.mapNotNull { entity ->
@@ -128,6 +172,8 @@ class TimebackRepository(
                 recaps = demoRecaps,
                 reportingClock = clock,
                 isDemo = true,
+                socialLockStats = socialLockStats,
+                lockWindows = domainWindows,
             )
         } else {
             val parsedRecaps = recapEntities.mapNotNull { entity ->
@@ -152,6 +198,8 @@ class TimebackRepository(
                 recaps = parsedRecaps,
                 reportingClock = clock,
                 isDemo = false,
+                socialLockStats = socialLockStats,
+                lockWindows = domainWindows,
             )
         }
     }
@@ -602,7 +650,83 @@ class TimebackRepository(
         refreshWidgetSnapshotAndWidgets(nowMs)
     }
 
-    suspend fun deleteAllData() {
+    fun verifySocialLockPassword(candidate: String): Boolean {
+        return SocialPasswordHasher.verifyPassword(candidate, preferences.current().socialPasswordHash)
+    }
+
+    suspend fun saveSocialLockPassword(newPassword: String) {
+        val hash = SocialPasswordHasher.hashPassword(newPassword)
+        preferences.update {
+            putString(AppPreferences.KEY_SOCIAL_PASSWORD_HASH, hash)
+            remove(AppPreferences.KEY_SOCIAL_RESET_REQUEST_MS)
+        }
+    }
+
+    suspend fun updateSocialLockConfig(config: SocialLockConfig) {
+        val filteredPackages = SocialLockPolicy.filterAllowedCustomPackages(config.lockedPackages)
+        val capMin = if (config.hourlyCapMinutes <= 5) 5 else 10
+        preferences.update {
+            putBoolean(AppPreferences.KEY_SOCIAL_LOCK_ENABLED, config.enabled)
+            putInt(AppPreferences.KEY_SOCIAL_HOURLY_CAP_MIN, capMin)
+            putStringSet(AppPreferences.KEY_SOCIAL_LOCKED_PACKAGES, filteredPackages)
+            putString(AppPreferences.KEY_SOCIAL_YT_MODE, config.youtubeLockMode.name)
+            putBoolean(AppPreferences.KEY_SOCIAL_CHROME_GUARD_ENABLED, config.chromeSocialGuardEnabled)
+        }
+    }
+
+    suspend fun requestSocialPasswordReset() {
+        val nowMs = nowProvider()
+        preferences.update {
+            if (!preferences.current().let { it.socialPasswordResetRequestedAtMs != null }) {
+                putLong(AppPreferences.KEY_SOCIAL_RESET_REQUEST_MS, nowMs)
+            }
+        }
+    }
+
+    suspend fun cancelSocialPasswordReset() {
+        preferences.update { remove(AppPreferences.KEY_SOCIAL_RESET_REQUEST_MS) }
+    }
+
+    suspend fun recordLockWindow(slice: SocialUsageInterval) {
+        if (slice.durationMs <= 0L) return
+        val nowMs = nowProvider()
+        dao.upsertLockWindow(
+            SocialLockWindowEntity(
+                id = slice.id,
+                packageName = slice.packageName,
+                startMs = slice.startMs,
+                endMs = slice.endMs,
+            )
+        )
+        dao.pruneLockWindowsBefore(nowMs - 7L * 86_400_000L)
+    }
+
+    suspend fun recordLockEvent(
+        packageName: String,
+        eventType: LockEventType,
+        selectedMinutes: Int = 0,
+    ) {
+        val nowMs = nowProvider()
+        dao.insertLockEvent(
+            SocialLockEventEntity(
+                packageName = packageName,
+                eventType = eventType,
+                timestampMs = nowMs,
+                selectedMinutes = selectedMinutes,
+            )
+        )
+        dao.pruneLockEventsBefore(nowMs - 14L * 86_400_000L)
+    }
+
+    suspend fun deleteAllData(verifiedLockPassword: String? = null): Boolean {
+        val current = preferences.current()
+        if (current.socialLockEnabled && !current.socialPasswordHash.isNullOrBlank()) {
+            if (verifiedLockPassword == null ||
+                !SocialPasswordHasher.verifyPassword(verifiedLockPassword, current.socialPasswordHash)
+            ) {
+                return false
+            }
+        }
         syncMutex.withLock {
             cancelWorkHook(appContext)
             TimebackNotifications.cancelAllNotifications(appContext)
@@ -625,6 +749,7 @@ class TimebackRepository(
             WidgetSnapshotStore.clear(appContext)
             widgetRefreshHook(appContext)
         }
+        return true
     }
 
     /**
