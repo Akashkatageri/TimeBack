@@ -93,6 +93,10 @@ class AppLockMonitorService : Service() {
                 applicationContext.startActivity(home)
             }
         }
+        controller.onLeaseGranted = { pkg ->
+            lastForegroundPackage = pkg
+            lastEventQueryMs = System.currentTimeMillis()
+        }
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -123,6 +127,7 @@ class AppLockMonitorService : Service() {
         controller.onShowOverlayShield = null
         controller.onHideOverlayShield = null
         controller.onEjectForeground = null
+        controller.onLeaseGranted = null
         super.onDestroy()
     }
 

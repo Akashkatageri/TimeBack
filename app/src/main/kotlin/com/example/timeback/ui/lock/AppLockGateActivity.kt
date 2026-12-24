@@ -60,6 +60,7 @@ class AppLockGateActivity : ComponentActivity() {
                 isYouTubeShortsOnly = false,
                 isFromChrome = false,
                 mode = GateLaunchMode.PROMPT,
+                launchNonce = 0L,
             )
             val prefs = remember { AppPreferences.getInstance(applicationContext) }
             val scope = rememberCoroutineScope()
@@ -82,41 +83,46 @@ class AppLockGateActivity : ComponentActivity() {
                             CircularProgressIndicator()
                         }
                     } else {
-                        val chromeGuard = prefs.current().chromeSocialGuardEnabled
-                        AppLockGateScreen(
-                            displayName = args.displayName,
-                            targetKey = args.targetKey,
-                            isFromChrome = args.isFromChrome,
-                            chromeGuardEnabled = chromeGuard,
-                            launchMode = args.mode,
-                            quota = currentQuota,
-                            onOpenInChrome = {
-                                controller.openTargetInChrome(args.targetKey)
-                                finish()
-                            },
-                            onLeaveToHome = {
-                                controller.recordLeaveToHome(args.targetKey)
-                                finish()
-                            },
-                            onConfirmUnlock = { requestedMinutes ->
-                                scope.launch(Dispatchers.IO) {
-                                    val granted = controller.grantSessionAndOpenTarget(
-                                        targetKey = args.targetKey,
-                                        displayName = args.displayName,
-                                        requestedMinutes = requestedMinutes,
-                                        isYouTubeShortsOnly = args.isYouTubeShortsOnly,
-                                        isFromChrome = args.isFromChrome,
-                                    )
-                                    withContext(Dispatchers.Main) {
-                                        if (granted) {
-                                            finish()
-                                        } else {
-                                            quota = controller.getRollingQuota()
+                        androidx.compose.runtime.key(args) {
+                            val chromeGuard = prefs.current().chromeSocialGuardEnabled
+                            AppLockGateScreen(
+                                displayName = args.displayName,
+                                targetKey = args.targetKey,
+                                isFromChrome = args.isFromChrome,
+                                chromeGuardEnabled = chromeGuard,
+                                launchMode = args.mode,
+                                quota = currentQuota,
+                                onOpenInChrome = {
+                                    controller.openTargetInChrome(args.targetKey)
+                                    finishAndRemoveTask()
+                                },
+                                onLeaveToHome = {
+                                    controller.recordLeaveToHome(args.targetKey)
+                                    finishAndRemoveTask()
+                                },
+                                onConfirmUnlock = { requestedMinutes ->
+                                    scope.launch(Dispatchers.IO) {
+                                        val (granted, launchIntent) = controller.grantSessionAndBuildLaunchIntent(
+                                            targetKey = args.targetKey,
+                                            displayName = args.displayName,
+                                            requestedMinutes = requestedMinutes,
+                                            isYouTubeShortsOnly = args.isYouTubeShortsOnly,
+                                            isFromChrome = args.isFromChrome,
+                                        )
+                                        withContext(Dispatchers.Main) {
+                                            if (granted) {
+                                                launchIntent?.let { intent ->
+                                                    runCatching { startActivity(intent) }
+                                                }
+                                                finishAndRemoveTask()
+                                            } else {
+                                                quota = controller.getRollingQuota()
+                                            }
                                         }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -140,6 +146,7 @@ class AppLockGateActivity : ComponentActivity() {
         val isYouTubeShortsOnly: Boolean,
         val isFromChrome: Boolean,
         val mode: GateLaunchMode,
+        val launchNonce: Long,
     )
 
     private fun parseArgs(intent: Intent): GateArgs {
@@ -151,6 +158,7 @@ class AppLockGateActivity : ComponentActivity() {
             isYouTubeShortsOnly = intent.getBooleanExtra(EXTRA_YT_SHORTS, false),
             isFromChrome = intent.getBooleanExtra(EXTRA_FROM_CHROME, false),
             mode = mode,
+            launchNonce = System.nanoTime(),
         )
     }
 

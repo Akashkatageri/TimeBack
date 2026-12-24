@@ -12,12 +12,21 @@ android {
     applicationId = "com.example.timeback"
     minSdk = 29
     targetSdk = 36
-    versionCode = System.getenv("TIMEBACK_VERSION_CODE")?.toIntOrNull() ?: 7
-    versionName = System.getenv("TIMEBACK_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.4"
+    versionCode = System.getenv("TIMEBACK_VERSION_CODE")?.toIntOrNull() ?: 8
+    versionName = System.getenv("TIMEBACK_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.5"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   signingConfigs {
+    val sharedDebugKeystore = file("debug.keystore")
+    if (sharedDebugKeystore.exists()) {
+      getByName("debug") {
+        storeFile = sharedDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
+    }
     val ksPath = System.getenv("TIMEBACK_KEYSTORE_PATH")
     if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
       create("release") {

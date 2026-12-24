@@ -64,12 +64,19 @@ class SocialLockController private constructor(context: Context) {
     @Volatile
     var onEjectForeground: (() -> Unit)? = null
 
+    @Volatile
+    var onLeaseGranted: ((packageName: String) -> Unit)? = null
+
     private val ignoredSystemPackages = setOf(
         "com.android.systemui",
         "android",
         "com.google.android.inputmethod.latin",
         "com.samsung.android.honeyboard",
         "com.touchtype.swiftkey",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
     )
 
     fun isIgnoredSystemPackage(packageName: String): Boolean = packageName in ignoredSystemPackages
@@ -137,8 +144,8 @@ class SocialLockController private constructor(context: Context) {
 
             if (target == null) {
                 // Leaving a restricted app cleanly terminates the active pass so re-opening
-                // requires typing the challenge again and unused minutes remain in the pool.
-                if (currentLease != null) {
+                // requires typing the challenge again, except during the initial 5s launch grace window.
+                if (currentLease != null && !SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(currentLease, nowMs)) {
                     endActiveLeaseLocked(nowMs, expired = false)
                 }
                 return
@@ -152,6 +159,9 @@ class SocialLockController private constructor(context: Context) {
             }
 
             if (currentLease != null && currentLease.packageName != target.targetKey) {
+                if (SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(currentLease, nowMs)) {
+                    return
+                }
                 endActiveLeaseLocked(nowMs, expired = false)
             }
 
@@ -176,8 +186,6 @@ class SocialLockController private constructor(context: Context) {
                 "Please open your account in Chrome to use it.",
                 target.targetKey,
             )
-            onEjectForeground?.invoke()
-            delay(180L)
             launchGateActivity(
                 targetKey = target.targetKey,
                 displayName = target.displayName,
@@ -211,28 +219,29 @@ class SocialLockController private constructor(context: Context) {
     }
 
     /**
-     * Grants a strictly bounded pass after the 20+ char password has been verified and the user
-     * explicitly picked 2m, 5m, or 10m. Persists the lease before opening the target app.
+     * Grants a strictly bounded pass after the challenge sentence has been verified and the user
+     * explicitly picked 2m, 5m, or 10m. Persists the lease and returns the target launch [Intent]
+     * so the foreground gate activity can launch it cleanly before finishing.
      */
-    suspend fun grantSessionAndOpenTarget(
+    suspend fun grantSessionAndBuildLaunchIntent(
         targetKey: String,
         displayName: String,
         requestedMinutes: Int,
         isYouTubeShortsOnly: Boolean,
         isFromChrome: Boolean,
-    ): Boolean {
+    ): Pair<Boolean, Intent?> {
         val nowMs = System.currentTimeMillis()
         val grantedLease = leaseMutex.withLock {
             reconcilePersistedLeaseLocked(nowMs)
             val cap = preferences.current().socialHourlyCapMinutes
             val quota = computeCurrentQuotaLocked(nowMs, cap)
-            if (!quota.hasAtLeastOneMinuteLeft) return false
+            if (!quota.hasAtLeastOneMinuteLeft) return false to null
 
             val effectiveMs = minOf(
                 requestedMinutes.coerceIn(1, cap) * TimeFormatting.MILLIS_PER_MINUTE,
                 quota.remainingMs,
             )
-            if (effectiveMs < TimeFormatting.MILLIS_PER_MINUTE) return false
+            if (effectiveMs < TimeFormatting.MILLIS_PER_MINUTE) return false to null
 
             val lease = ActiveSessionLease(
                 packageName = targetKey,
@@ -244,29 +253,24 @@ class SocialLockController private constructor(context: Context) {
                 isYouTubeShortsOnly = isYouTubeShortsOnly,
             )
             preferences.saveActiveLease(lease)
+            lastInterceptKey = null
+            lastInterceptAtMs = 0L
             repository.recordLockEvent(targetKey, LockEventType.UNLOCKED_NATIVE, requestedMinutes)
             ensureCountdownRunningLocked(lease, displayName, isYouTubeShortsOnly, isFromChrome)
             lease
         }
 
+        onLeaseGranted?.invoke(grantedLease.packageName)
         onHideOverlayShield?.invoke()
-        if (!isFromChrome && !isYouTubeShortsOnly) {
-            appContext.packageManager.getLaunchIntentForPackage(grantedLease.packageName)?.let { intent ->
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                appContext.startActivity(intent)
-            }
-        } else if (isFromChrome) {
-            appContext.packageManager.getLaunchIntentForPackage("com.android.chrome")?.let { intent ->
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                appContext.startActivity(intent)
-            }
-        } else {
-            appContext.packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.let { intent ->
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                appContext.startActivity(intent)
-            }
+        val targetPkg = when {
+            isFromChrome -> "com.android.chrome"
+            isYouTubeShortsOnly -> "com.google.android.youtube"
+            else -> grantedLease.packageName
         }
-        return true
+        val launchIntent = appContext.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
+        return true to launchIntent
     }
 
     fun recordLeaveToHome(targetKey: String) {

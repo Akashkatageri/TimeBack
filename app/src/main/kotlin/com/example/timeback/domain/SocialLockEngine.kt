@@ -183,6 +183,22 @@ object SocialLockEngine {
         return slice to hasExpired
     }
 
+    const val DEFAULT_LAUNCH_GRACE_MS = 5_000L
+
+    /**
+     * Keeps a newly unlocked session lease alive during the short transition window right after
+     * tapping "Open", so transient launcher/activity finishes don't kill the pass before the
+     * target app settles in the foreground.
+     */
+    fun shouldPreserveLeaseDuringLaunchTransition(
+        lease: ActiveSessionLease,
+        nowMs: Long,
+        graceMs: Long = DEFAULT_LAUNCH_GRACE_MS,
+    ): Boolean {
+        val elapsed = nowMs - lease.startMs
+        return elapsed in 0L until graceMs
+    }
+
     /**
      * Evaluates whether switching from [oldConfig] to [newConfig] weakens protection and therefore
      * requires typing the displayed tamper confirmation sentence without pasting.

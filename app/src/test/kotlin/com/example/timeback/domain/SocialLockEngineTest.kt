@@ -94,6 +94,27 @@ class SocialLockEngineTest {
     }
 
     @Test
+    fun launchTransitionGracePreservesBrandNewLeaseOnlyDuringLaunchWindow() {
+        val start = 20_000_000L
+        val lease = ActiveSessionLease(
+            packageName = "com.instagram.android",
+            startMs = start,
+            allocatedDurationMs = 5L * 60_000L,
+            maxEndMs = start + 5L * 60_000L,
+            lastHeartbeatMs = start,
+            selectedMinutes = 5,
+        )
+
+        // Immediately after unlock (launcher / finish transition): preserve lease
+        assertTrue(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 500L))
+        assertTrue(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 4_999L))
+
+        // After launch settles (>= 5s), leaving the app ends the lease normally
+        assertFalse(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 5_000L))
+        assertFalse(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 20_000L))
+    }
+
+    @Test
     fun tamperDetectionRequiresChallengeOnlyWhenWeakeningEnabledRules() {
         val base = SocialLockConfig(
             enabled = true,
