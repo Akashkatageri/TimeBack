@@ -37,6 +37,10 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = OnSurfaceDark,
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = OnSurfaceVariantDark,
+    surfaceContainerLowest = SurfaceContainerLowestDark,
+    surfaceContainerLow = SurfaceContainerLowDark,
+    surfaceContainer = SurfaceContainerDark,
+    surfaceContainerHigh = SurfaceContainerHighDark,
     outline = OutlineDark,
     outlineVariant = OutlineVariantDark,
 )
@@ -64,6 +68,10 @@ private val LightColorScheme = lightColorScheme(
     onSurface = OnSurfaceLight,
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = OnSurfaceVariantLight,
+    surfaceContainerLowest = SurfaceContainerLowestLight,
+    surfaceContainerLow = SurfaceContainerLowLight,
+    surfaceContainer = SurfaceContainerLight,
+    surfaceContainerHigh = SurfaceContainerHighLight,
     outline = OutlineLight,
     outlineVariant = OutlineVariantLight,
 )
@@ -89,6 +97,9 @@ fun TimebackTheme(
         content = content,
     )
 }
+
+@Composable
+fun calmAmberColor(): Color = if (isSystemInDarkTheme()) CalmAmberDark else CalmAmberLight
 
 @Composable
 fun distractionColor(): Color = if (isSystemInDarkTheme()) DistractionCoralDark else DistractionCoral

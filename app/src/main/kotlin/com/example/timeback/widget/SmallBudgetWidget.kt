@@ -59,7 +59,7 @@ class SmallBudgetWidget : GlanceAppWidget() {
             }
             val hasAccessNow = AndroidUsageSource(context).hasUsageAccess()
             val effectivePermissionLost = base.permissionLost ||
-                (base.hasConsent && !base.demoModeActive && !hasAccessNow)
+                (base.hasConsent && !hasAccessNow)
 
             GlanceTheme {
                 SmallBudgetContent(
@@ -106,10 +106,7 @@ private fun SmallBudgetContent(
         else -> TimeFormatting.formatCompactMinutes(distractionMin)
     }
 
-    val syncLabel = when {
-        snapshot.demoModeActive -> "Demo"
-        else -> WidgetRenderHelper.formatCompactTime(snapshot.lastSyncMs)
-    }
+    val syncLabel = WidgetRenderHelper.formatCompactTime(snapshot.lastSyncMs)
 
     val subtitle = when {
         snapshot.permissionLost -> "Tap to grant"

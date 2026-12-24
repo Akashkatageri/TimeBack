@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,12 +44,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.ui.TimebackUiState
 import com.example.timeback.ui.components.BudgetEditDialog
+import com.example.timeback.ui.components.CompactPillButton
+import com.example.timeback.ui.components.TimebackCard
 import com.example.timeback.ui.components.formatShortTime
-import com.example.timeback.ui.lock.ManualPasswordTextField
+import com.example.timeback.ui.lock.ChallengeSentenceBox
+import com.example.timeback.ui.lock.ManualChallengeTextField
 import com.example.timeback.update.OtaUpdateState
 import java.time.ZoneId
 
@@ -68,8 +75,7 @@ fun SettingsScreen(
     onDownloadUpdate: (version: String, downloadUrl: String, sizeBytes: Long, notes: String) -> Unit,
     onInstallUpdate: (apkPath: String) -> Unit,
     onOpenAppLockSettings: () -> Unit,
-    onVerifyLockPassword: (String) -> Boolean,
-    onDeleteAllData: (verifiedPassword: String?) -> Unit,
+    onDeleteAllData: (verifiedChallenge: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -77,8 +83,8 @@ fun SettingsScreen(
     var showZonePicker by remember { mutableStateOf(false) }
     var showRepoDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var deletePasswordInput by remember { mutableStateOf("") }
-    var deletePasswordError by remember { mutableStateOf<String?>(null) }
+    var deleteSentenceInput by remember { mutableStateOf("") }
+    var deleteSentenceError by remember { mutableStateOf<String?>(null) }
     var pendingPermissionTarget by remember { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -113,7 +119,7 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.headlineMedium,
             )
             Text(
-                text = "Controls tracking, reminders, time zone, and local privacy.",
+                text = "Your data stays locally on this device.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -130,20 +136,24 @@ fun SettingsScreen(
                         Text("Usage Access", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (uiState.hasUsageAccess) {
-                                "Connected · ${uiState.lastSyncMs?.let { "Last sync ${formatShortTime(it)}" } ?: "Ready"}"
+                                "Connected · ${uiState.lastSyncMs?.let { "Sync ${formatShortTime(it)}" } ?: "Ready"}"
                             } else {
                                 "Not granted"
                             },
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(onClick = onOpenUsageAccessSettings) {
-                        Text(if (uiState.hasUsageAccess) "Settings" else "Connect")
-                    }
+                    CompactPillButton(
+                        text = if (uiState.hasUsageAccess) "Settings" else "Connect",
+                        onClick = onOpenUsageAccessSettings,
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -152,8 +162,8 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Pause tracking", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Stops collection and excludes paused intervals from future imports.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Paused time is never imported",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -165,13 +175,28 @@ fun SettingsScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onSyncNow,
-                    enabled = !uiState.syncInProgress && uiState.hasUsageAccess && !uiState.trackingPaused,
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (uiState.syncInProgress) "Syncing..." else "Sync usage now")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Sync usage now", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = uiState.lastSyncMs?.let { "Last sync: ${formatShortTime(it)}" } ?: "Not synced yet",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    CompactPillButton(
+                        text = if (uiState.syncInProgress) "Syncing..." else "Sync now",
+                        enabled = !uiState.syncInProgress && uiState.hasUsageAccess && !uiState.trackingPaused,
+                        onClick = onSyncNow,
+                    )
                 }
             }
         }
@@ -188,49 +213,53 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Social Media Guard", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = when {
-                                cfg.enabled && uiState.socialLockPermissions.allRequiredGranted ->
-                                    "On · ${remMin}m / ${cfg.hourlyCapMinutes}m left this hour · WhatsApp excluded"
-                                cfg.enabled -> "Paused · Reconnect Accessibility / Overlay"
-                                else -> "Off · Lock IG, FB, Reddit, X & YT Shorts with 20+ char password"
+                            text = if (uiState.socialLockPermissions.allRequiredGranted) {
+                                "Enforced · ${remMin}m / ${cfg.hourlyCapMinutes}m left this hour · WhatsApp excluded"
+                            } else {
+                                "Setup required · grant Accessibility / Overlay"
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (cfg.enabled && !uiState.socialLockPermissions.allRequiredGranted) {
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!uiState.socialLockPermissions.allRequiredGranted) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                         )
                     }
-                    OutlinedButton(onClick = onOpenAppLockSettings) {
-                        Text("Configure")
-                    }
+                    CompactPillButton(
+                        text = "Configure",
+                        onClick = onOpenAppLockSettings,
+                    )
                 }
             }
         }
 
         // Budget & Reminders
         item {
-            SectionCard(title = "Budget & Reminders") {
+            SectionCard(title = "Goals & Reminders") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Daily distraction budget", style = MaterialTheme.typography.titleMedium)
+                        Text("Daily distraction goal", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = uiState.dailyBudgetMinutes?.let { "$it min per day · resets at local midnight" }
-                                ?: "Not set (1–1,440 min)",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = uiState.dailyBudgetMinutes?.let { "$it min/day · resets at midnight" }
+                                ?: "Not set",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(onClick = { showBudgetDialog = true }) {
-                        Text(if (uiState.dailyBudgetMinutes == null) "Set" else "Edit")
-                    }
+                    CompactPillButton(
+                        text = if (uiState.dailyBudgetMinutes == null) "Set" else "Edit",
+                        onClick = { showBudgetDialog = true },
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -239,8 +268,8 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Daily budget alert", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Optional single alert per day on first sync at or above limit.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Once a day at your limit",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -256,7 +285,10 @@ fun SettingsScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -265,8 +297,8 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Recap reminders", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Optional reminder at/after 9 am when monthly or annual recaps publish. Recaps stay available even if denied.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Monthly & annual, from 9 am",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -297,29 +329,33 @@ fun SettingsScreen(
                             text = buildString {
                                 append(uiState.currentZoneId.id)
                                 uiState.pendingZoneRule?.let { pending ->
-                                    append(" → ${pending.zoneId.id} starting ${pending.effectiveDate}")
+                                    append(" → ${pending.zoneId.id} (${pending.effectiveDate})")
                                 }
                             },
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(onClick = { showZonePicker = true }) {
-                        Text("Change")
-                    }
+                    CompactPillButton(
+                        text = "Change",
+                        onClick = { showZonePicker = true },
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Hide app names on distractions widget", style = MaterialTheme.typography.titleMedium)
+                        Text("Hide widget app names", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Replaces app names in the top distractions widget with a combined total.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Shows combined total on distractions widget",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -341,8 +377,8 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Auto-download updates (OTA)", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Automatically checks GitHub Releases and downloads new APK updates in the background.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Downloads new GitHub Releases in background",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -352,7 +388,10 @@ fun SettingsScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -362,13 +401,14 @@ fun SettingsScreen(
                         Text("Update source", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "github.com/${uiState.otaRepoSlug} · v${uiState.appVersionName}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(onClick = { showRepoDialog = true }) {
-                        Text("Edit")
-                    }
+                    CompactPillButton(
+                        text = "Edit",
+                        onClick = { showRepoDialog = true },
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -376,22 +416,22 @@ fun SettingsScreen(
                 when (val ota = uiState.otaUpdateState) {
                     OtaUpdateState.Idle -> {
                         val lastCheckedText = uiState.otaLastCheckedMs?.let { "Last checked ${formatShortTime(it)}" }
-                            ?: "No update check run yet."
+                            ?: "Not checked yet"
                         Text(
                             text = lastCheckedText,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     OtaUpdateState.Checking -> {
-                        Text("Checking GitHub Releases...", style = MaterialTheme.typography.bodyMedium)
+                        Text("Checking GitHub Releases...", style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(6.dp))
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     is OtaUpdateState.UpToDate -> {
                         Text(
                             text = "Up to date (v${ota.currentVersion}).",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium,
                         )
@@ -400,7 +440,7 @@ fun SettingsScreen(
                         val sizeMb = String.format(java.util.Locale.US, "%.1f MB", ota.sizeBytes / (1024.0 * 1024.0))
                         Text(
                             text = "Update v${ota.version} available ($sizeMb).",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -416,7 +456,7 @@ fun SettingsScreen(
                     is OtaUpdateState.Downloading -> {
                         Text(
                             text = "Downloading v${ota.version} (${ota.progressPercent}%)...",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         LinearProgressIndicator(
@@ -426,8 +466,8 @@ fun SettingsScreen(
                     }
                     is OtaUpdateState.ReadyToInstall -> {
                         Text(
-                            text = "v${ota.version} downloaded and ready to install.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "v${ota.version} ready to install.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -442,21 +482,20 @@ fun SettingsScreen(
                     is OtaUpdateState.Error -> {
                         Text(
                             text = ota.message,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onCheckForUpdates,
+                CompactPillButton(
+                    text = "Check for updates",
                     enabled = uiState.otaUpdateState !is OtaUpdateState.Checking &&
                         uiState.otaUpdateState !is OtaUpdateState.Downloading,
+                    onClick = onCheckForUpdates,
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Check for updates")
-                }
+                )
             }
         }
 
@@ -464,25 +503,26 @@ fun SettingsScreen(
         item {
             SectionCard(title = "Privacy & Data") {
                 Text(
-                    text = "Sessions, labels, and recaps stay in app-private storage, excluded from cloud backups. Timeback collects zero screen contents, URLs, or messages.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "All tracking stays offline in private storage.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (uiState.gaps.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "${uiState.gaps.size} unrecoverable tracking gap(s) logged (${uiState.gaps.first().reportingStartDate}).",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "${uiState.gaps.size} tracking gap(s) logged (${uiState.gaps.first().reportingStartDate}).",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Button(
                     onClick = { showDeleteConfirm = true },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Delete all history & data")
@@ -525,27 +565,37 @@ fun SettingsScreen(
     }
 
     if (showDeleteConfirm) {
-        val lockNeedsPassword = uiState.socialLockConfig.enabled && uiState.socialLockConfig.hasPassword
+        val lockNeedsChallenge = uiState.socialLockConfig.enabled
+        val deleteChallenge = remember(showDeleteConfirm) {
+            SocialLockPolicy.pickTamperChallengeSentence()
+        }
         AlertDialog(
             onDismissRequest = {
                 showDeleteConfirm = false
-                deletePasswordInput = ""
-                deletePasswordError = null
+                deleteSentenceInput = ""
+                deleteSentenceError = null
             },
             title = { Text("Delete all Timeback data?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text("This permanently clears all visit history, app labels, recaps, widget snapshots, and pending alerts, and stops tracking.")
-                    if (lockNeedsPassword) {
-                        ManualPasswordTextField(
-                            value = deletePasswordInput,
+                    if (lockNeedsChallenge) {
+                        ChallengeSentenceBox(
+                            sentence = deleteChallenge,
+                            typedInput = deleteSentenceInput,
+                        )
+                        ManualChallengeTextField(
+                            value = deleteSentenceInput,
                             onValueChange = {
-                                deletePasswordInput = it
-                                deletePasswordError = null
+                                deleteSentenceInput = it
+                                deleteSentenceError = null
                             },
-                            label = "Enter App Lock password to delete",
-                            errorMessage = deletePasswordError,
-                            onPasteAttempted = { deletePasswordError = it },
+                            label = "Type sentence to confirm deletion",
+                            errorMessage = deleteSentenceError,
+                            onPasteAttempted = { deleteSentenceError = it },
                         )
                     }
                 }
@@ -553,13 +603,15 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (lockNeedsPassword && !onVerifyLockPassword(deletePasswordInput)) {
-                            deletePasswordError = "Incorrect App Lock password."
+                        if (lockNeedsChallenge &&
+                            !SocialLockPolicy.matchesChallengeSentence(deleteSentenceInput, deleteChallenge)
+                        ) {
+                            deleteSentenceError = "Sentence does not match yet."
                         } else {
-                            onDeleteAllData(if (lockNeedsPassword) deletePasswordInput else null)
+                            onDeleteAllData(lockNeedsChallenge)
                             showDeleteConfirm = false
-                            deletePasswordInput = ""
-                            deletePasswordError = null
+                            deleteSentenceInput = ""
+                            deleteSentenceError = null
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -574,8 +626,8 @@ fun SettingsScreen(
                 TextButton(
                     onClick = {
                         showDeleteConfirm = false
-                        deletePasswordInput = ""
-                        deletePasswordError = null
+                        deleteSentenceInput = ""
+                        deleteSentenceError = null
                     },
                 ) {
                     Text("Cancel")
@@ -590,19 +642,13 @@ private fun SectionCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-        ),
-        shape = RoundedCornerShape(18.dp),
-    ) {
+    TimebackCard {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(10.dp))
             content()

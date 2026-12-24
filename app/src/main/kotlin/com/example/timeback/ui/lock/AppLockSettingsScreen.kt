@@ -1,8 +1,12 @@
 package com.example.timeback.ui.lock
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -17,20 +23,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -43,8 +48,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.timeback.domain.SocialLockConfig
 import com.example.timeback.domain.SocialLockEngine
@@ -52,6 +59,17 @@ import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.domain.YouTubeLockMode
 import com.example.timeback.ui.TimebackUiState
+import com.example.timeback.ui.components.BudgetProgressRing
+import com.example.timeback.ui.components.CompactPillButton
+import com.example.timeback.ui.components.PillSegmentOptionRow
+import com.example.timeback.ui.components.TimebackCard
+import com.example.timeback.ui.theme.HeroPineContainer
+import com.example.timeback.ui.theme.HeroPineMuted
+import com.example.timeback.ui.theme.HeroPineOnContainer
+import com.example.timeback.ui.theme.HeroPineRingActive
+import com.example.timeback.ui.theme.HeroPineSurfaceTile
+import com.example.timeback.ui.theme.HeroPineTrack
+import com.example.timeback.ui.theme.calmAmberColor
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -62,111 +80,164 @@ fun AppLockSettingsScreen(
     onOpenOverlaySettings: () -> Unit,
     onOpenAppInfoSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
-    onSavePassword: (newPassword: String, enableLock: Boolean) -> Unit,
-    onVerifyPassword: (candidate: String) -> Boolean,
     onUpdateLockConfig: (SocialLockConfig) -> Unit,
-    onRequestEmergencyReset: () -> Unit,
-    onCancelEmergencyReset: () -> Unit,
     modifier: Modifier = Modifier,
+    isTopLevelTab: Boolean = false,
 ) {
     val config = uiState.socialLockConfig
     val perms = uiState.socialLockPermissions
     val stats = uiState.socialLockStats
 
-    var showPasswordSetupDialog by remember { mutableStateOf(false) }
-    var enableAfterPasswordSaved by remember { mutableStateOf(false) }
     var pendingTamperConfig by remember { mutableStateOf<SocialLockConfig?>(null) }
-    var pendingPasswordChangeAuth by remember { mutableStateOf(false) }
-    var showExtraApps by remember { mutableStateOf(false) }
+    var showAppPickerDialog by remember { mutableStateOf(false) }
 
     fun applyConfigChange(proposed: SocialLockConfig) {
-        if (SocialLockEngine.requiresTamperPassword(config, proposed)) {
+        if (SocialLockEngine.requiresTamperChallenge(config, proposed)) {
             pendingTamperConfig = proposed
         } else {
             onUpdateLockConfig(proposed)
         }
     }
 
+    val installedPkgSet = remember(uiState.installedUserApps) {
+        uiState.installedUserApps.map { it.first }.toSet()
+    }
     val otherInstalledApps = remember(uiState.installedUserApps) {
-        val presetPkgs = SocialLockPolicy.DEFAULT_LOCKED_PACKAGES
-        uiState.installedUserApps.filter { (pkg, _) ->
-            !SocialLockPolicy.isPermanentlyExcluded(pkg) &&
-                !SocialLockPolicy.isYouTubePackage(pkg) &&
-                !SocialLockPolicy.isChromePackage(pkg) &&
-                pkg !in presetPkgs
+        SocialLockEngine.selectableCustomApps(uiState.installedUserApps)
+    }
+    val selectedCustomApps = remember(otherInstalledApps, config.lockedPackages) {
+        otherInstalledApps.filter { (pkg, _) -> pkg in config.lockedPackages }
+    }
+    val selectedPresetCount = remember(config.lockedPackages) {
+        SocialLockPolicy.DEFAULT_PRESETS.count { preset ->
+            preset.packageNames.any { it in config.lockedPackages }
         }
     }
+    val totalSelectedGroups = selectedPresetCount + selectedCustomApps.size +
+        if (config.youtubeLockMode != YouTubeLockMode.OFF) 1 else 0
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = { Text("Social App Lock") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
+    val bodyContent: @Composable (Modifier) -> Unit = { contentModifier ->
         LazyColumn(
-            modifier = Modifier
+            modifier = contentModifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .testTag("app_lock_settings_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Status & Master Switch
-            item {
-                LockSectionCard(title = "Protection & Status") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Enable Social App Lock", style = MaterialTheme.typography.titleMedium)
-                            val remMin = TimeFormatting.roundMsToMinutes(stats.remainingThisHourMs)
-                            Text(
-                                text = when {
-                                    !config.hasPassword -> "Set a 20+ char password first to activate."
-                                    config.enabled && perms.allRequiredGranted ->
-                                        "Active · ${remMin}m / ${config.hourlyCapMinutes}m left this rolling hour · ${stats.interceptedTodayCount} opens stopped today"
-                                    config.enabled -> "Paused · Reconnect Accessibility or Overlay below"
-                                    else -> "Off · Ready when you turn it on"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = config.enabled,
-                            onCheckedChange = { enable ->
-                                if (enable && !config.hasPassword) {
-                                    enableAfterPasswordSaved = true
-                                    showPasswordSetupDialog = true
-                                } else {
-                                    applyConfigChange(config.copy(enabled = enable))
-                                }
+            if (isTopLevelTab) {
+                item {
+                    Column {
+                        Text(
+                            text = "App Lock",
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
+                        Text(
+                            text = if (perms.allRequiredGranted) {
+                                "Enforced · Chrome nudge & reflection unlock"
+                            } else {
+                                "Mandatory · grant permissions below"
                             },
-                            modifier = Modifier.testTag("social_lock_master_switch"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
 
-                    if (stats.chromeRedirectTodayCount > 0 || stats.autoClosedTodayCount > 0) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(12.dp),
+            // Protection & Quota Hero Card
+            item {
+                val capMin = cfgMinutesOr(config).coerceAtLeast(1)
+                val remMin = TimeFormatting.roundMsToMinutes(stats.remainingThisHourMs)
+                val ringProgress = (remMin.toFloat() / capMin.toFloat()).coerceIn(0f, 1f)
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = HeroPineContainer,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "Today: ${stats.chromeRedirectTodayCount} moved to Chrome · ${stats.autoClosedTodayCount} auto-closed at limit",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Always enforced",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = HeroPineOnContainer,
+                                )
+                                Text(
+                                    text = "Biometrics, paste & off switch disabled",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HeroPineMuted,
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = HeroPineSurfaceTile,
+                                modifier = Modifier.testTag("app_lock_enforced_badge"),
+                            ) {
+                                Text(
+                                    text = if (perms.allRequiredGranted) "Active" else "Needs setup",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = HeroPineRingActive,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        BudgetProgressRing(
+                            progress = ringProgress,
+                            isOverBudget = remMin == 0L && config.enabled,
+                            centerTitle = remMin.toString(),
+                            centerSubtitle = "of ${capMin}m left",
+                            size = 114.dp,
+                            trackColor = HeroPineTrack,
+                            activeColor = HeroPineRingActive,
+                            titleColor = HeroPineOnContainer,
+                            subtitleColor = HeroPineMuted,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Shared by all locked apps · resets hourly\n${stats.interceptedTodayCount} stopped today · ${stats.chromeRedirectTodayCount} moved to Chrome",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HeroPineMuted,
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Surface(
+                            onClick = { showAppPickerDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = HeroPineOnContainer,
+                            contentColor = HeroPineContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("select_apps_to_lock_btn"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Select apps to lock ($totalSelectedGroups selected)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
                         }
                     }
                 }
@@ -174,216 +245,128 @@ fun AppLockSettingsScreen(
 
             // Permissions & OEM setup guidance
             item {
-                LockSectionCard(title = "Android Guard Permissions") {
+                val needsPermissions = !perms.allRequiredGranted
+                LockSectionCard(
+                    title = if (!perms.accessibilityEnabled) "One step before you can lock" else "Permissions",
+                    subtitle = if (!perms.accessibilityEnabled) {
+                        "Accessibility Guard lets Timeback notice when a social app opens and close it."
+                    } else null,
+                    borderColor = if (needsPermissions) calmAmberColor() else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                ) {
                     PermissionRow(
                         title = "Accessibility Guard",
-                        subtitle = if (perms.accessibilityEnabled) {
-                            "Connected · monitors app switches & auto-closes timers"
-                        } else {
-                            "Required to detect social app launches & auto-close"
-                        },
+                        subtitle = if (perms.accessibilityEnabled) "Connected" else "Detects launches & auto-closes",
                         granted = perms.accessibilityEnabled,
                         buttonLabel = if (perms.accessibilityEnabled) "Settings" else "Connect",
                         onClick = onOpenAccessibilitySettings,
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
 
                     PermissionRow(
                         title = "Display over other apps",
-                        subtitle = if (perms.overlayEnabled) {
-                            "Granted · instant shield & lock screen enabled"
-                        } else {
-                            "Required on Android 10–17 to show the lock screen immediately"
-                        },
+                        subtitle = if (perms.overlayEnabled) "Granted" else "Shows the lock screen immediately",
                         granted = perms.overlayEnabled,
                         buttonLabel = if (perms.overlayEnabled) "Settings" else "Grant",
                         onClick = onOpenOverlaySettings,
                     )
 
                     if (!perms.accessibilityEnabled) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(12.dp),
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Android 13–17 Sideload Tip",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = "If Accessibility toggle is grayed out: tap App Info → ⋮ (top right) → Allow restricted settings, then return to Accessibility.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                TextButton(
-                                    onClick = onOpenAppInfoSettings,
-                                    contentPadding = PaddingValues(0.dp),
-                                ) {
-                                    Text("Open App Info")
-                                }
+                            Text(
+                                text = "Toggle grayed out? App Info → ⋮ → Allow restricted settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onOpenAppInfoSettings,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Open App Info")
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Battery optimization (Optional)", style = MaterialTheme.typography.titleSmall)
+                            Text("Battery use", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = if (perms.batteryOptimizationIgnored) {
-                                    "Unrestricted · helps prevent OEMs killing timers"
-                                } else {
-                                    "Optional guidance for Samsung/Xiaomi: set to Unrestricted if background locks stop."
-                                },
+                                text = if (perms.batteryOptimizationIgnored) "Unrestricted" else "Set Unrestricted if locks stop",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = onOpenBatterySettings) {
-                            Text("Battery")
-                        }
-                    }
-                }
-            }
-
-            // Long Password (No Biometrics)
-            item {
-                LockSectionCard(title = "Long Password (No Biometrics)") {
-                    Text(
-                        text = if (config.hasPassword) {
-                            "Configured (min ${SocialLockPolicy.MIN_PASSWORD_LENGTH} characters). Biometrics and paste are disabled; 10s pause runs before unlocking."
-                        } else {
-                            "Set a password of at least ${SocialLockPolicy.MIN_PASSWORD_LENGTH} characters. Required to unlock apps or loosen limits."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            if (config.hasPassword) {
-                                pendingPasswordChangeAuth = true
-                            } else {
-                                enableAfterPasswordSaved = false
-                                showPasswordSetupDialog = true
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("set_or_change_password_btn"),
-                    ) {
-                        Text(if (config.hasPassword) "Change lock password" else "Set 20+ character password")
-                    }
-
-                    if (config.hasPassword) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val resetAt = uiState.socialPasswordResetRequestedAtMs
-                        if (resetAt == null) {
-                            TextButton(
-                                onClick = onRequestEmergencyReset,
-                                contentPadding = PaddingValues(0.dp),
-                            ) {
-                                Text("Forgot password? Request 24-hour reset")
-                            }
-                        } else {
-                            val readyAtMs = resetAt + SocialLockPolicy.RESET_COOLDOWN_MS
-                            val nowMs = System.currentTimeMillis()
-                            if (nowMs >= readyAtMs) {
-                                Button(
-                                    onClick = { showPasswordSetupDialog = true },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("24h wait complete — Set new password")
-                                }
-                            } else {
-                                val hoursLeft = ((readyAtMs - nowMs + 3_599_999L) / 3_600_000L).coerceAtLeast(1L)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "Reset pending · unlocks in ~$hoursLeft hour(s).",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(onClick = onCancelEmergencyReset) {
-                                        Text("Cancel")
-                                    }
-                                }
-                            }
-                        }
+                        CompactPillButton(
+                            text = "Battery",
+                            onClick = onOpenBatterySettings,
+                        )
                     }
                 }
             }
 
             // Shared Hourly Budget + YouTube + Experimental Chrome Guard
             item {
-                LockSectionCard(title = "Shared Hourly Limit & Modes") {
-                    Text("Shared cap across all locked social apps", style = MaterialTheme.typography.titleMedium)
+                LockSectionCard(
+                    title = "Apps and limits",
+                    subtitle = "Always enforced",
+                ) {
+                    Text("Shared cap across all locked social apps", style = MaterialTheme.typography.labelLarge)
                     Spacer(modifier = Modifier.height(6.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        val caps = listOf(5 to "5 min / hour", 10 to "10 min / hour")
-                        caps.forEachIndexed { idx, (minutes, label) ->
-                            SegmentedButton(
-                                selected = config.hourlyCapMinutes == minutes,
-                                onClick = { applyConfigChange(config.copy(hourlyCapMinutes = minutes)) },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = caps.size),
-                                icon = {},
-                                modifier = Modifier.testTag("cap_option_$minutes"),
-                            ) {
-                                Text(label, maxLines = 1)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text("YouTube control", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Shorts only keeps long-form videos/search open while gating Shorts.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    val capOptions = listOf(5, 10)
+                    PillSegmentOptionRow(
+                        labels = listOf("5 min / hour", "10 min / hour"),
+                        selectedIndex = capOptions.indexOf(config.hourlyCapMinutes).let { if (it >= 0) it else 1 },
+                        onSelect = { idx -> applyConfigChange(config.copy(hourlyCapMinutes = capOptions[idx])) },
+                        testTags = listOf("cap_option_5", "cap_option_10"),
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        val ytModes = listOf(
-                            YouTubeLockMode.SHORTS_ONLY to "Shorts",
-                            YouTubeLockMode.FULL_APP to "Full app",
-                            YouTubeLockMode.OFF to "Off",
-                        )
-                        ytModes.forEachIndexed { idx, (mode, label) ->
-                            SegmentedButton(
-                                selected = config.youtubeLockMode == mode,
-                                onClick = { applyConfigChange(config.copy(youtubeLockMode = mode)) },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = ytModes.size),
-                                icon = {},
-                                modifier = Modifier.testTag("yt_mode_${mode.name}"),
-                            ) {
-                                Text(label, maxLines = 1)
-                            }
-                        }
-                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
+                    Text("YouTube", style = MaterialTheme.typography.labelLarge)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val ytModes = listOf(
+                        YouTubeLockMode.SHORTS_ONLY,
+                        YouTubeLockMode.FULL_APP,
+                        YouTubeLockMode.OFF,
+                    )
+                    PillSegmentOptionRow(
+                        labels = listOf("Shorts", "Full app", "Off"),
+                        selectedIndex = ytModes.indexOf(config.youtubeLockMode).coerceAtLeast(0),
+                        onSelect = { idx -> applyConfigChange(config.copy(youtubeLockMode = ytModes[idx])) },
+                        testTags = ytModes.map { "yt_mode_${it.name}" },
+                    )
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Chrome Social Guard (Experimental)", style = MaterialTheme.typography.titleMedium)
+                            Text("Chrome Social Guard", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Caps instagram.com, facebook.com, reddit.com, x.com & youtube.com/shorts in Chrome; normal Chrome browsing stays free. Never stores URLs.",
+                                text = "Experimental · caps social sites & Shorts in Chrome",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Switch(
                             checked = config.chromeSocialGuardEnabled,
                             onCheckedChange = { enable ->
@@ -397,47 +380,26 @@ fun AppLockSettingsScreen(
 
             // Locked Social Media Presets & WhatsApp exclusion
             item {
-                LockSectionCard(title = "Locked Apps (WhatsApp Always Excluded)") {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("WhatsApp & WhatsApp Business", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "Permanently excluded so messaging is never blocked.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                )
-                            }
-                            Text(
-                                "Excluded",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
+                LockSectionCard(title = "Locked apps") {
+                    SocialLockPolicy.DEFAULT_PRESETS.forEachIndexed { idx, preset ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                             )
                         }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    SocialLockPolicy.DEFAULT_PRESETS.forEach { preset ->
                         val isEnabled = preset.packageNames.any { it in config.lockedPackages }
+                        val isInstalled = preset.packageNames.any { it in installedPkgSet }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(preset.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text(preset.displayName, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = if (isEnabled) "Locked · ${config.hourlyCapMinutes}m/hr shared" else "Unlocked",
+                                    text = if (isInstalled) "Installed" else "Not installed",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -457,114 +419,320 @@ fun AppLockSettingsScreen(
                         }
                     }
 
-                    if (otherInstalledApps.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider()
-                        TextButton(
-                            onClick = { showExtraApps = !showExtraApps },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (showExtraApps) "Hide other installed apps" else "Lock additional installed apps (${otherInstalledApps.size})")
+                    if (selectedCustomApps.isNotEmpty()) {
+                        selectedCustomApps.forEach { (pkg, appName) ->
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(appName, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = "Custom app",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = true,
+                                    onCheckedChange = { check ->
+                                        val updated = if (check) {
+                                            config.lockedPackages + pkg
+                                        } else {
+                                            config.lockedPackages - pkg
+                                        }
+                                        applyConfigChange(config.copy(lockedPackages = updated))
+                                    },
+                                )
+                            }
                         }
                     }
-                }
-            }
 
-            if (showExtraApps) {
-                items(otherInstalledApps, key = { it.first }) { (pkg, appName) ->
-                    val isLocked = pkg in config.lockedPackages
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(14.dp),
+                    Spacer(modifier = Modifier.height(10.dp))
+                    CompactPillButton(
+                        text = if (otherInstalledApps.isEmpty()) {
+                            "Select social apps"
+                        } else {
+                            "Choose from all installed apps (${otherInstalledApps.size})"
+                        },
+                        onClick = { showAppPickerDialog = true },
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = appName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(
-                                checked = isLocked,
-                                onCheckedChange = { check ->
-                                    val updated = if (check) {
-                                        config.lockedPackages + pkg
-                                    } else {
-                                        config.lockedPackages - pkg
-                                    }
-                                    applyConfigChange(config.copy(lockedPackages = updated))
-                                },
-                            )
-                        }
-                    }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "WhatsApp & WhatsApp Business",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "Permanently excluded so messaging stays open.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
     }
 
-    if (showPasswordSetupDialog) {
-        SetupLongPasswordDialog(
-            onDismiss = {
-                showPasswordSetupDialog = false
-                enableAfterPasswordSaved = false
-            },
-            onSave = { newPass ->
-                onSavePassword(newPass, enableAfterPasswordSaved)
-                showPasswordSetupDialog = false
-                enableAfterPasswordSaved = false
-            },
-        )
-    }
-
-    if (pendingPasswordChangeAuth) {
-        VerifyTamperPasswordDialog(
-            title = "Verify current password",
-            message = "Enter your current long password before setting a new one.",
-            onDismiss = { pendingPasswordChangeAuth = false },
-            onVerify = onVerifyPassword,
-            onSuccess = {
-                pendingPasswordChangeAuth = false
-                showPasswordSetupDialog = true
+    if (showAppPickerDialog) {
+        SelectLockedAppsDialog(
+            currentLockedPackages = config.lockedPackages,
+            installedPkgSet = installedPkgSet,
+            otherInstalledApps = otherInstalledApps,
+            onDismiss = { showAppPickerDialog = false },
+            onApply = { draftLocked ->
+                showAppPickerDialog = false
+                applyConfigChange(config.copy(lockedPackages = draftLocked))
             },
         )
     }
 
     pendingTamperConfig?.let { proposed ->
-        VerifyTamperPasswordDialog(
-            title = "Password required to weaken lock",
-            message = "Enter your ${SocialLockPolicy.MIN_PASSWORD_LENGTH}+ character lock password to turn off or loosen this rule.",
+        VerifyTamperSentenceDialog(
+            title = "Confirmation required to weaken lock",
+            message = "Type the displayed sentence below manually (pasting disabled) to disable or loosen this restriction.",
             onDismiss = { pendingTamperConfig = null },
-            onVerify = onVerifyPassword,
             onSuccess = {
                 pendingTamperConfig = null
                 onUpdateLockConfig(proposed)
             },
         )
     }
+
+    if (isTopLevelTab) {
+        bodyContent(modifier)
+    } else {
+        Scaffold(
+            modifier = modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    title = { Text("Social App Lock") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                )
+            },
+        ) { innerPadding ->
+            bodyContent(Modifier.padding(innerPadding))
+        }
+    }
+}
+
+private fun cfgMinutesOr(config: SocialLockConfig): Int = config.hourlyCapMinutes
+
+@Composable
+private fun SelectLockedAppsDialog(
+    currentLockedPackages: Set<String>,
+    installedPkgSet: Set<String>,
+    otherInstalledApps: List<Pair<String, String>>,
+    onDismiss: () -> Unit,
+    onApply: (Set<String>) -> Unit,
+) {
+    var draftSelection by remember(currentLockedPackages) { mutableStateOf(currentLockedPackages) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val query = searchQuery.trim().lowercase()
+    val matchingPresets = remember(query) {
+        SocialLockPolicy.DEFAULT_PRESETS.filter { preset ->
+            query.isEmpty() || preset.displayName.lowercase().contains(query)
+        }
+    }
+    val matchingCustom = remember(otherInstalledApps, query, draftSelection) {
+        otherInstalledApps
+            .filter { (pkg, label) ->
+                query.isEmpty() ||
+                    label.lowercase().contains(query) ||
+                    pkg.lowercase().contains(query)
+            }
+            .sortedWith(
+                compareByDescending<Pair<String, String>> { it.first in draftSelection }
+                    .thenBy { it.second.lowercase() }
+            )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select apps to lock") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "WhatsApp & WhatsApp Business stay excluded. Checked apps share your hourly limit.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search installed apps") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("app_picker_search"),
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .testTag("app_picker_list"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (matchingPresets.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Social media defaults",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        items(matchingPresets, key = { "preset_${it.id}" }) { preset ->
+                            val isChecked = preset.packageNames.any { it in draftSelection }
+                            val isInstalled = preset.packageNames.any { it in installedPkgSet }
+                            SelectableAppRow(
+                                title = preset.displayName,
+                                subtitle = if (isInstalled) "Installed on device" else "Pre-armed (locks when installed)",
+                                checked = isChecked,
+                                onToggle = { checked ->
+                                    draftSelection = if (checked) {
+                                        draftSelection + preset.packageNames
+                                    } else {
+                                        draftSelection - preset.packageNames
+                                    }
+                                },
+                                modifier = Modifier.testTag("picker_preset_${preset.id}"),
+                            )
+                        }
+                    }
+
+                    if (matchingCustom.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Installed apps (${matchingCustom.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        items(matchingCustom, key = { it.first }) { (pkg, label) ->
+                            val isChecked = pkg in draftSelection
+                            SelectableAppRow(
+                                title = label,
+                                subtitle = pkg,
+                                checked = isChecked,
+                                onToggle = { checked ->
+                                    draftSelection = if (checked) {
+                                        draftSelection + pkg
+                                    } else {
+                                        draftSelection - pkg
+                                    }
+                                },
+                                modifier = Modifier.testTag("picker_app_$pkg"),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApply(draftSelection) },
+                modifier = Modifier.testTag("apply_selected_apps_btn"),
+            ) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SelectableAppRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = { onToggle(!checked) },
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (checked) 0.55f else 0.3f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onToggle,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun LockSectionCard(
     title: String,
+    subtitle: String? = null,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
     content: @Composable () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-        ),
-        shape = RoundedCornerShape(18.dp),
-    ) {
+    TimebackCard(borderColor = borderColor) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(modifier = Modifier.height(10.dp))
             content()
         }
@@ -588,90 +756,25 @@ private fun PermissionRow(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (granted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                color = if (granted) MaterialTheme.colorScheme.onSurfaceVariant else calmAmberColor(),
             )
         }
-        OutlinedButton(onClick = onClick) {
-            Text(buttonLabel)
-        }
+        Spacer(modifier = Modifier.width(8.dp))
+        CompactPillButton(
+            text = buttonLabel,
+            emphasized = !granted,
+            onClick = onClick,
+        )
     }
 }
 
 @Composable
-private fun SetupLongPasswordDialog(
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
-) {
-    var pass by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Create 20+ char password") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Make it memorable to you (e.g., a 4-word sentence) so typing takes deliberate focus. Biometrics and paste stay disabled.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ManualPasswordTextField(
-                    value = pass,
-                    onValueChange = {
-                        pass = it
-                        error = null
-                    },
-                    label = "New password (min ${SocialLockPolicy.MIN_PASSWORD_LENGTH} chars)",
-                    onPasteAttempted = { error = it },
-                    modifier = Modifier.testTag("setup_password_input"),
-                )
-                ManualPasswordTextField(
-                    value = confirm,
-                    onValueChange = {
-                        confirm = it
-                        error = null
-                    },
-                    label = "Confirm password",
-                    errorMessage = error,
-                    onPasteAttempted = { error = it },
-                    modifier = Modifier.testTag("setup_password_confirm"),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val validationError = SocialLockPolicy.validateNewPassword(pass, confirm)
-                    if (validationError != null) {
-                        error = validationError
-                    } else {
-                        onSave(pass)
-                    }
-                },
-                modifier = Modifier.testTag("save_setup_password_btn"),
-            ) {
-                Text("Save password")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
-}
-
-@Composable
-fun VerifyTamperPasswordDialog(
+fun VerifyTamperSentenceDialog(
     title: String,
     message: String,
     onDismiss: () -> Unit,
-    onVerify: (String) -> Boolean,
     onSuccess: () -> Unit,
+    challengeSentence: String = remember { SocialLockPolicy.pickTamperChallengeSentence() },
 ) {
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -689,32 +792,36 @@ fun VerifyTamperPasswordDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                ManualPasswordTextField(
+                ChallengeSentenceBox(
+                    sentence = challengeSentence,
+                    typedInput = input,
+                )
+                ManualChallengeTextField(
                     value = input,
                     onValueChange = {
                         input = it
                         error = null
                     },
-                    label = "Long password",
+                    label = "Type confirmation sentence",
                     errorMessage = error,
                     onPasteAttempted = { error = it },
-                    modifier = Modifier.testTag("tamper_password_input"),
+                    modifier = Modifier.testTag("tamper_sentence_input"),
                 )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (onVerify(input)) {
+                    if (SocialLockPolicy.matchesChallengeSentence(input, challengeSentence)) {
                         onSuccess()
                     } else {
-                        error = "Incorrect password."
+                        error = "Sentence does not match yet."
                     }
                 },
                 enabled = input.isNotEmpty(),
-                modifier = Modifier.testTag("tamper_password_confirm_btn"),
+                modifier = Modifier.testTag("tamper_sentence_confirm_btn"),
             ) {
-                Text("Unlock")
+                Text("Confirm")
             }
         },
         dismissButton = {

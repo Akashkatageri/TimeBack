@@ -9,10 +9,12 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -21,7 +23,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.timeback.data.AppPreferences
 import com.example.timeback.domain.RollingQuotaResult
-import com.example.timeback.lock.SocialPasswordHasher
+import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.ui.lock.AppLockGateScreen
 import com.example.timeback.ui.lock.GateLaunchMode
 import com.example.timeback.ui.theme.TimebackTheme
@@ -51,11 +53,9 @@ class SocialAppLockUiInstrumentedTest {
     }
 
     @Test
-    fun gateScreen_blocksPaste_enforcesLongPassword_andRequiresDurationBeforeEnter() {
-        val validLongPassword = "real focus beats endless scroll"
-        val hash = SocialPasswordHasher.hashPassword(validLongPassword)
+    fun gateScreen_blocksPaste_enforcesDisplayedSentence_andRequiresDurationBeforeEnter() {
+        val challengeSentence = SocialLockPolicy.CHALLENGE_SENTENCES.first()
         var selectedMinutesResult = -1
-        var chromeClicked = false
 
         composeRule.setContent {
             TimebackTheme {
@@ -73,13 +73,11 @@ class SocialAppLockUiInstrumentedTest {
                         nextRefillDelayMs = 0L,
                         nextRefillAtMs = null,
                     ),
-                    onVerifyPassword = { candidate ->
-                        SocialPasswordHasher.verifyPassword(candidate, hash)
-                    },
-                    onOpenInChrome = { chromeClicked = true },
+                    onOpenInChrome = {},
                     onLeaveToHome = {},
                     onConfirmUnlock = { mins -> selectedMinutesResult = mins },
                     mindfulWaitSeconds = 0,
+                    challengeSentence = challengeSentence,
                 )
             }
         }
@@ -88,24 +86,27 @@ class SocialAppLockUiInstrumentedTest {
         composeRule.onNodeWithText("Please open your account in Chrome to use Instagram").assertIsDisplayed()
         composeRule.onNodeWithText("Open in Chrome").assertIsDisplayed()
 
-        // Unlock anyway -> skips 0s test wait -> password gate
-        composeRule.onNodeWithTag("unlock_with_password_btn").performClick()
+        // Unlock anyway -> skips 0s test wait -> displayed sentence challenge
+        composeRule.onNodeWithTag("unlock_with_sentence_btn").performClick()
         composeRule.waitUntil(3_000L) {
-            composeRule.onAllNodesWithText("Verify password").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("challenge_sentence_text").assertIsDisplayed()
 
         // Pasting full string at once is blocked
-        composeRule.onNodeWithTag("gate_password_field").performTextReplacement(validLongPassword)
-        composeRule.onNodeWithText("Pasting is disabled. Type your long password manually.").assertIsDisplayed()
+        composeRule.onNodeWithTag("gate_sentence_field").performTextReplacement(challengeSentence)
+        composeRule.onNodeWithText("Pasting is disabled. Type the sentence character by character.").assertIsDisplayed()
 
-        // Typing manually works
-        for (ch in validLongPassword) {
-            composeRule.onNodeWithTag("gate_password_field").performTextInput(ch.toString())
+        // Typing manually one char at a time succeeds
+        composeRule.onNodeWithTag("gate_sentence_field").performScrollTo()
+        for (ch in challengeSentence) {
+            composeRule.onNodeWithTag("gate_sentence_field").performTextInput(ch.toString())
         }
-        composeRule.onNodeWithTag("verify_gate_password_btn").performClick()
+        composeRule.onNodeWithTag("verify_gate_sentence_btn").performScrollTo()
+        composeRule.onNodeWithTag("verify_gate_sentence_btn").performClick()
 
         // Session budget picker is mandatory before "Open" enables
-        composeRule.waitUntil(3_000L) {
+        composeRule.waitUntil(5_000L) {
             composeRule.onAllNodesWithText("Select session time (required)").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("enter_locked_app_btn").assertIsNotEnabled()
@@ -116,56 +117,34 @@ class SocialAppLockUiInstrumentedTest {
     }
 
     @Test
-    fun appLockSettings_whatsappExcluded_andTamperProtectionOnWeaken() {
+    fun appLockSettings_oneTapEnable_appPicker_andTamperSentenceOnWeaken() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
-            // Enter demo / skip onboarding
+            // Skip onboarding without demo mode
             composeRule.waitUntil(10_000L) {
-                composeRule.onAllNodesWithText("Skip for now · View demo").fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodesWithText("Set up later").fetchSemanticsNodes().isNotEmpty() ||
                     composeRule.onAllNodesWithText("Skip").fetchSemanticsNodes().isNotEmpty()
             }
-            if (composeRule.onAllNodesWithText("Skip for now · View demo").fetchSemanticsNodes().isNotEmpty()) {
-                composeRule.onNodeWithText("Skip for now · View demo").performClick()
+            if (composeRule.onAllNodesWithText("Set up later").fetchSemanticsNodes().isNotEmpty()) {
+                composeRule.onNodeWithText("Set up later").performClick()
             } else {
                 composeRule.onNodeWithText("Skip").performClick()
             }
 
+            // Navigate to dedicated App Lock bottom tab
             composeRule.waitUntil(5_000L) {
-                composeRule.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("nav_tab_LOCK").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("Settings").performClick()
-            composeRule.waitUntil(5_000L) {
-                composeRule.onAllNodesWithText("Social App Lock").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithText("Configure").performClick()
+            composeRule.onNodeWithTag("nav_tab_LOCK").performClick()
 
             composeRule.waitUntil(5_000L) {
-                composeRule.onAllNodesWithText("Protection & Status").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Always enforced").fetchSemanticsNodes().isNotEmpty()
             }
 
-            // Turn on switch -> prompts creating 20+ char password
-            composeRule.onNodeWithTag("app_lock_settings_list").performScrollToNode(hasTestTag("social_lock_master_switch"))
-            composeRule.onNodeWithTag("social_lock_master_switch").performClick()
+            // App Lock is forced with zero master toggle
+            composeRule.onNodeWithTag("app_lock_enforced_badge").assertIsDisplayed()
 
-            composeRule.waitUntil(3_000L) {
-                composeRule.onAllNodesWithText("Create 20+ char password").fetchSemanticsNodes().isNotEmpty()
-            }
-
-            val validPass = "twenty chars for social limit!"
-            for (ch in validPass) {
-                composeRule.onNodeWithTag("setup_password_input").performTextInput(ch.toString())
-                composeRule.onNodeWithTag("setup_password_confirm").performTextInput(ch.toString())
-            }
-            composeRule.onNodeWithTag("save_setup_password_btn").performClick()
-
-            composeRule.waitUntil(5_000L) {
-                runCatching {
-                    composeRule.onNodeWithTag("social_lock_master_switch").assertIsOn()
-                    true
-                }.getOrDefault(false)
-            }
-
-            // Tightening 10m -> 5m does NOT need password
+            // Tightening 10m -> 5m does NOT need tamper challenge
             composeRule.onNodeWithTag("app_lock_settings_list").performScrollToNode(hasTestTag("cap_option_5"))
             composeRule.onNodeWithTag("cap_option_5").performClick()
             composeRule.waitUntil(5_000L) {
@@ -175,17 +154,26 @@ class SocialAppLockUiInstrumentedTest {
                 }.getOrDefault(false)
             }
 
-            // Weakening 5m -> 10m MUST prompt tamper password dialog
+            // Weakening 5m -> 10m MUST prompt tamper sentence challenge dialog
             composeRule.onNodeWithTag("cap_option_10").performClick()
             composeRule.waitUntil(5_000L) {
-                composeRule.onAllNodesWithText("Password required to weaken lock").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Confirmation required to weaken lock").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("Password required to weaken lock").assertIsDisplayed()
+            composeRule.onNodeWithText("Confirmation required to weaken lock").assertIsDisplayed()
             composeRule.onNodeWithText("Cancel").performClick()
 
-            // Scroll to Locked Apps section and verify WhatsApp permanent exclusion
+            // Verify WhatsApp exclusion & Select apps to lock dialog
             composeRule.onNodeWithTag("app_lock_settings_list").performScrollToNode(hasText("WhatsApp & WhatsApp Business"))
             composeRule.onNodeWithText("WhatsApp & WhatsApp Business").assertIsDisplayed()
+
+            composeRule.onNodeWithTag("app_lock_settings_list").performScrollToNode(hasTestTag("select_apps_to_lock_btn"))
+            composeRule.onNodeWithTag("select_apps_to_lock_btn").performClick()
+            composeRule.waitUntil(3_000L) {
+                composeRule.onAllNodesWithText("Select apps to lock").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("app_picker_search").performTextInput("Instagram")
+            composeRule.onNodeWithTag("picker_preset_instagram").assertIsDisplayed()
+            composeRule.onNodeWithTag("apply_selected_apps_btn").performClick()
         } finally {
             scenario.close()
         }

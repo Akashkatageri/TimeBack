@@ -21,8 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -41,16 +40,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.EffectiveVisit
+import com.example.timeback.domain.SocialLockEngine
+import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.domain.TimeFormatting
+import com.example.timeback.domain.YouTubeLockMode
 import com.example.timeback.ui.TimebackUiState
 import com.example.timeback.ui.components.AppLabelBadge
 import com.example.timeback.ui.components.ClassifyAppDialog
+import com.example.timeback.ui.components.TimebackCard
 import com.example.timeback.ui.components.formatShortTime
 import com.example.timeback.ui.components.formatTimeWithSeconds
+import com.example.timeback.ui.lock.VerifyTamperSentenceDialog
 import com.example.timeback.ui.theme.distractionColor
 import com.example.timeback.ui.theme.intentionalColor
 import com.example.timeback.ui.theme.unclassifiedColor
@@ -64,6 +69,8 @@ fun AppDetailScreen(
     onBack: () -> Unit,
     onClassifyApp: (packageName: String, displayName: String, newLabel: AppLabel, updateRetained: Boolean) -> Unit,
     onOverrideVisit: (visitId: String, overrideLabel: AppLabel?) -> Unit,
+    onSetPackageLocked: (packageName: String, locked: Boolean) -> Unit,
+    onOpenAppLockSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val appEntity = uiState.appsMap[packageName]
@@ -92,9 +99,11 @@ fun AppDetailScreen(
 
     var showClassifyDialog by remember { mutableStateOf(false) }
     var selectedVisitForOverride by remember { mutableStateOf<EffectiveVisit?>(null) }
+    var showUnlockTamperDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -125,13 +134,7 @@ fun AppDetailScreen(
         ) {
             // App classification card
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    ),
-                    shape = RoundedCornerShape(18.dp),
-                ) {
+                TimebackCard {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -158,6 +161,64 @@ fun AppDetailScreen(
                             Icon(Icons.Outlined.Edit, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Edit")
+                        }
+                    }
+                }
+            }
+
+            // Social App Lock quick card
+            item {
+                val cfg = uiState.socialLockConfig
+                val isExcluded = SocialLockPolicy.isPermanentlyExcluded(packageName)
+                val isYouTube = SocialLockPolicy.isYouTubePackage(packageName)
+                val isChrome = SocialLockPolicy.isChromePackage(packageName)
+                val isSelected = SocialLockEngine.isPackageSelectedForLock(packageName, cfg)
+
+                TimebackCard {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Social App Lock",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = when {
+                                        isExcluded -> "Permanently excluded (WhatsApp stays open)"
+                                        isChrome -> "Managed via Chrome Social Guard (${if (cfg.chromeSocialGuardEnabled) "On" else "Off"})"
+                                        isYouTube -> when (cfg.youtubeLockMode) {
+                                            YouTubeLockMode.SHORTS_ONLY -> "YouTube Shorts locked · regular videos open"
+                                            YouTubeLockMode.FULL_APP -> "Entire YouTube app locked"
+                                            YouTubeLockMode.OFF -> "Unlocked"
+                                        }
+                                        isSelected -> "Locked · ${cfg.hourlyCapMinutes} min/hr shared pool"
+                                        else -> "Not locked"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            if (!isExcluded && !isYouTube && !isChrome) {
+                                Switch(
+                                    checked = isSelected,
+                                    onCheckedChange = { lock ->
+                                        if (!lock) {
+                                            showUnlockTamperDialog = true
+                                        } else {
+                                            onSetPackageLocked(packageName, lock)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("app_detail_lock_switch"),
+                                )
+                            } else if (!isExcluded) {
+                                OutlinedButton(onClick = onOpenAppLockSettings) {
+                                    Text("Configure")
+                                }
+                            }
                         }
                     }
                 }
@@ -205,13 +266,7 @@ fun AppDetailScreen(
 
             if (visitsInRange.isEmpty()) {
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        ),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
+                    TimebackCard(cornerRadius = 18.dp) {
                         Text(
                             text = "No visits recorded for $displayName in this period.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -229,13 +284,9 @@ fun AppDetailScreen(
                     }
                     val widthFraction = (visit.durationMs.toFloat() / maxDur.toFloat()).coerceIn(0.06f, 1f)
 
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { selectedVisitForOverride = visit },
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(14.dp),
+                    TimebackCard(
+                        cornerRadius = 18.dp,
+                        onClick = { selectedVisitForOverride = visit },
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(
@@ -327,6 +378,18 @@ fun AppDetailScreen(
             },
         )
     }
+
+    if (showUnlockTamperDialog) {
+        VerifyTamperSentenceDialog(
+            title = "Confirmation required to unlock app",
+            message = "Type the displayed sentence manually (no pasting) to unlock $displayName.",
+            onDismiss = { showUnlockTamperDialog = false },
+            onSuccess = {
+                showUnlockTamperDialog = false
+                onSetPackageLocked(packageName, false)
+            },
+        )
+    }
 }
 
 @Composable
@@ -335,12 +398,9 @@ private fun DetailMetricCard(
     value: String,
     modifier: Modifier = Modifier,
 ) {
-    Card(
+    TimebackCard(
         modifier = modifier,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-        ),
-        shape = RoundedCornerShape(16.dp),
+        cornerRadius = 18.dp,
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(

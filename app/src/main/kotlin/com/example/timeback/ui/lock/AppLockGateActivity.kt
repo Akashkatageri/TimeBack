@@ -21,7 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.example.timeback.data.AppPreferences
-import com.example.timeback.data.TimebackRepository
 import com.example.timeback.domain.RollingQuotaResult
 import com.example.timeback.lock.SocialLockController
 import com.example.timeback.ui.theme.TimebackTheme
@@ -62,7 +61,6 @@ class AppLockGateActivity : ComponentActivity() {
                 isFromChrome = false,
                 mode = GateLaunchMode.PROMPT,
             )
-            val repository = remember { TimebackRepository.getInstance(applicationContext) }
             val prefs = remember { AppPreferences.getInstance(applicationContext) }
             val scope = rememberCoroutineScope()
             var quota by remember(args) { mutableStateOf<RollingQuotaResult?>(null) }
@@ -92,9 +90,6 @@ class AppLockGateActivity : ComponentActivity() {
                             chromeGuardEnabled = chromeGuard,
                             launchMode = args.mode,
                             quota = currentQuota,
-                            onVerifyPassword = { candidate ->
-                                repository.verifySocialLockPassword(candidate)
-                            },
                             onOpenInChrome = {
                                 controller.openTargetInChrome(args.targetKey)
                                 finish()

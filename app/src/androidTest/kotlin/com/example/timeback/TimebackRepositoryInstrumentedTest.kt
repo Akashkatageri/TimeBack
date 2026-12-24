@@ -193,8 +193,8 @@ class TimebackRepositoryInstrumentedTest {
         assertEquals(30L * 60_000L, novRecap.distractionMs)
         assertEquals(1, afterRetained.recaps.count { it.editionKey == "MONTHLY_2026_11" })
 
-        // Delete all clears every surface and stops tracking
-        repo.deleteAllData()
+        // Delete all clears every surface and stops tracking (requires tamper challenge because lock is always enforced)
+        repo.deleteAllData(verifiedLockChallenge = true)
         val cleared = repo.stateFlow.first()
         assertTrue(cleared.visits.isEmpty())
         assertTrue(cleared.apps.isEmpty())
@@ -211,12 +211,9 @@ class TimebackRepositoryInstrumentedTest {
     @Test
     fun socialLock_sharedQuota_tamperDeleteProtection_andStats() = runTest {
         val repo = createRepo()
-        val password = "stay focused outside infinite feeds"
-        repo.saveSocialLockPassword(password)
         repo.updateSocialLockConfig(
             SocialLockConfig(
                 enabled = true,
-                hasPassword = true,
                 hourlyCapMinutes = 10,
                 lockedPackages = setOf("com.instagram.android", "com.whatsapp"), // WhatsApp must be filtered out
                 youtubeLockMode = YouTubeLockMode.SHORTS_ONLY,
@@ -242,12 +239,12 @@ class TimebackRepositoryInstrumentedTest {
         assertEquals(1, snap.socialLockStats.chromeRedirectTodayCount)
         assertEquals(5L * 60_000L, snap.socialLockStats.remainingThisHourMs)
 
-        // Delete all data is blocked without valid App Lock password while enabled
-        assertFalse(repo.deleteAllData(verifiedLockPassword = "wrong password attempt!!"))
+        // Delete all data is blocked unless lock tamper challenge is verified while enabled
+        assertFalse(repo.deleteAllData(verifiedLockChallenge = false))
         assertTrue(prefs.current().socialLockEnabled)
 
-        assertTrue(repo.deleteAllData(verifiedLockPassword = password))
-        assertFalse(prefs.current().socialLockEnabled)
+        assertTrue(repo.deleteAllData(verifiedLockChallenge = true))
+        assertTrue(prefs.current().socialLockEnabled)
     }
 
     private class FakeUsageSource : UsageSource {

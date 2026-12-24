@@ -1,20 +1,44 @@
 package com.example.timeback
 
 import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,7 +82,7 @@ fun MainNavigation(
         viewModel.onLifecycleResume()
     }
 
-    var selectedTab by rememberSaveable { mutableStateOf(TopDestination.TODAY) }
+    var selectedTab by rememberSaveable { mutableStateOf(TopDestination.LOCK) }
     val backStack = rememberNavBackStack(RootShellRoute)
     var inProgressRecapOverride by remember { mutableStateOf<RecapStoryPayload?>(null) }
 
@@ -86,7 +111,7 @@ fun MainNavigation(
                 TimebackNotifications.TARGET_RECAP -> {
                     val editionKey = launchIntent.getStringExtra(TimebackNotifications.EXTRA_EDITION_KEY)
                     if (!editionKey.isNullOrBlank()) {
-                        selectedTab = TopDestination.RECAPS
+                        selectedTab = TopDestination.TODAY
                         while (backStack.size > 1) backStack.removeLastOrNull()
                         backStack.add(RecapStoryRoute(editionKey = editionKey, startInSummary = false))
                     }
@@ -110,8 +135,8 @@ fun MainNavigation(
             onOpenUsageAccessSettings = {
                 context.startActivity(viewModel.openUsageAccessIntent())
             },
-            onDeclineShowDemo = {
-                viewModel.enterDemoMode()
+            onContinueWithoutUsageAccess = {
+                viewModel.skipOnboardingWithoutUsageAccess()
             },
             onCompleteSetup = { selected, budget ->
                 viewModel.completeOnboarding(selected, budget)
@@ -129,32 +154,87 @@ fun MainNavigation(
         entryProvider = entryProvider {
             entry<RootShellRoute> {
                 Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
                     bottomBar = {
-                        NavigationBar {
-                            NavigationBarItem(
-                                selected = selectedTab == TopDestination.TODAY,
-                                onClick = { selectedTab = TopDestination.TODAY },
-                                icon = { Icon(Icons.Outlined.Today, contentDescription = null) },
-                                label = { Text(TopDestination.TODAY.label) },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == TopDestination.APPS,
-                                onClick = { selectedTab = TopDestination.APPS },
-                                icon = { Icon(Icons.Outlined.Apps, contentDescription = null) },
-                                label = { Text(TopDestination.APPS.label) },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == TopDestination.RECAPS,
-                                onClick = { selectedTab = TopDestination.RECAPS },
-                                icon = { Icon(Icons.Outlined.AutoStories, contentDescription = null) },
-                                label = { Text(TopDestination.RECAPS.label) },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == TopDestination.SETTINGS,
-                                onClick = { selectedTab = TopDestination.SETTINGS },
-                                icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                                label = { Text(TopDestination.SETTINGS.label) },
-                            )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.navigationBarsPadding()) {
+                                HorizontalDivider(
+                                    thickness = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val navItems = listOf(
+                                        Triple(TopDestination.LOCK, Icons.Filled.Lock, Icons.Outlined.Lock),
+                                        Triple(TopDestination.APPS, Icons.Filled.Apps, Icons.Outlined.Apps),
+                                        Triple(TopDestination.TODAY, Icons.Filled.Today, Icons.Outlined.Today),
+                                        Triple(TopDestination.SETTINGS, Icons.Filled.Settings, Icons.Outlined.Settings),
+                                    )
+                                    navItems.forEach { (dest, activeIcon, inactiveIcon) ->
+                                        val isSelected = selectedTab == dest
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .semantics {
+                                                    selected = isSelected
+                                                    role = Role.Tab
+                                                }
+                                                .clickable { selectedTab = dest }
+                                                .testTag("nav_tab_${dest.name}"),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primaryContainer
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isSelected) activeIcon else inactiveIcon,
+                                                        contentDescription = null,
+                                                        tint = if (isSelected) {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = dest.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
                 ) { innerPadding ->
@@ -175,7 +255,17 @@ fun MainNavigation(
                             onSaveBudget = viewModel::setDailyBudget,
                             onOverrideVisit = viewModel::overrideVisit,
                             onInstallUpdate = viewModel::installReadyUpdate,
-                            onOpenAppLockSettings = { backStack.add(AppLockSettingsRoute) },
+                            onOpenAppLockSettings = { selectedTab = TopDestination.LOCK },
+                            onOpenRecapStory = { recap, startInSummary ->
+                                inProgressRecapOverride = recap
+                                backStack.add(
+                                    RecapStoryRoute(
+                                        editionKey = recap.editionKey,
+                                        startInSummary = startInSummary,
+                                    )
+                                )
+                            },
+                            onOpenAllRecaps = { backStack.add(RecapsRoute) },
                             modifier = Modifier.padding(innerPadding),
                         )
                         TopDestination.APPS -> AppsScreen(
@@ -190,22 +280,26 @@ fun MainNavigation(
                             onClassifyApp = { pkg, name, label, retained ->
                                 viewModel.classifyApp(pkg, label, retained, name)
                             },
+                            onOpenAppLockSettings = { selectedTab = TopDestination.LOCK },
                             modifier = Modifier.padding(innerPadding),
                         )
-                        TopDestination.RECAPS -> RecapsScreen(
+                        TopDestination.LOCK -> AppLockSettingsScreen(
                             uiState = uiState,
-                            onOpenStory = { recap, startInSummary ->
-                                inProgressRecapOverride = recap
-                                backStack.add(
-                                    RecapStoryRoute(
-                                        editionKey = recap.editionKey,
-                                        startInSummary = startInSummary,
-                                    )
-                                )
+                            onBack = { selectedTab = TopDestination.TODAY },
+                            onOpenAccessibilitySettings = {
+                                context.startActivity(viewModel.openAccessibilitySettingsIntent())
                             },
-                            onOpenSetup = {
-                                context.startActivity(viewModel.openUsageAccessIntent())
+                            onOpenOverlaySettings = {
+                                context.startActivity(viewModel.openOverlayPermissionIntent())
                             },
+                            onOpenAppInfoSettings = {
+                                context.startActivity(viewModel.openAppDetailsIntent())
+                            },
+                            onOpenBatterySettings = {
+                                context.startActivity(viewModel.openBatteryOptimizationIntent())
+                            },
+                            onUpdateLockConfig = viewModel::updateSocialLockConfig,
+                            isTopLevelTab = true,
                             modifier = Modifier.padding(innerPadding),
                         )
                         TopDestination.SETTINGS -> SettingsScreen(
@@ -226,11 +320,10 @@ fun MainNavigation(
                             onCheckForUpdates = viewModel::checkForUpdatesNow,
                             onDownloadUpdate = viewModel::downloadUpdate,
                             onInstallUpdate = viewModel::installReadyUpdate,
-                            onOpenAppLockSettings = { backStack.add(AppLockSettingsRoute) },
-                            onVerifyLockPassword = viewModel::verifySocialLockPassword,
-                            onDeleteAllData = { pwd ->
-                                viewModel.deleteAllData(pwd)
-                                selectedTab = TopDestination.TODAY
+                            onOpenAppLockSettings = { selectedTab = TopDestination.LOCK },
+                            onDeleteAllData = { verified ->
+                                viewModel.deleteAllData(verified)
+                                selectedTab = TopDestination.LOCK
                             },
                             modifier = Modifier.padding(innerPadding),
                         )
@@ -247,6 +340,11 @@ fun MainNavigation(
                         viewModel.classifyApp(pkg, label, retained, name)
                     },
                     onOverrideVisit = viewModel::overrideVisit,
+                    onSetPackageLocked = viewModel::setPackageLocked,
+                    onOpenAppLockSettings = {
+                        while (backStack.size > 1) backStack.removeLastOrNull()
+                        selectedTab = TopDestination.LOCK
+                    },
                 )
             }
 
@@ -266,11 +364,27 @@ fun MainNavigation(
                     onOpenBatterySettings = {
                         context.startActivity(viewModel.openBatteryOptimizationIntent())
                     },
-                    onSavePassword = { pwd, enable -> viewModel.saveSocialLockPassword(pwd, enable) },
-                    onVerifyPassword = viewModel::verifySocialLockPassword,
                     onUpdateLockConfig = viewModel::updateSocialLockConfig,
-                    onRequestEmergencyReset = viewModel::requestSocialPasswordReset,
-                    onCancelEmergencyReset = viewModel::cancelSocialPasswordReset,
+                    isTopLevelTab = false,
+                )
+            }
+
+            entry<RecapsRoute> {
+                RecapsScreen(
+                    uiState = uiState,
+                    onBack = { backStack.removeLastOrNull() },
+                    onOpenStory = { recap, startInSummary ->
+                        inProgressRecapOverride = recap
+                        backStack.add(
+                            RecapStoryRoute(
+                                editionKey = recap.editionKey,
+                                startInSummary = startInSummary,
+                            )
+                        )
+                    },
+                    onOpenSetup = {
+                        context.startActivity(viewModel.openUsageAccessIntent())
+                    },
                 )
             }
 

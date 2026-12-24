@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -54,84 +55,87 @@ class TimebackUiInstrumentedTest {
                 composeRule.onAllNodesWithText("Grant Usage Access").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("Grant Usage Access").assertIsDisplayed()
-            composeRule.onNodeWithText("Skip for now · View demo").performClick()
+            composeRule.onNodeWithText("Set up later").performClick()
 
+            // First tab is now App Lock (always enforced)
             composeRule.waitUntil(timeoutMillis = 10_000L) {
-                composeRule.onAllNodesWithText("Demo mode").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("app_lock_enforced_badge").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("Demo mode").assertIsDisplayed()
-            composeRule.onNodeWithText("Distraction time").assertIsDisplayed()
+            composeRule.onNodeWithTag("app_lock_enforced_badge").assertIsDisplayed()
+
+            // Switch to Today tab (3rd tab)
+            composeRule.onNodeWithTag("nav_tab_TODAY").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithText("Connect Usage Access").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Connect Usage Access").assertIsDisplayed()
 
             composeRule.onNodeWithTag("home_period_week").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Weekly distraction time").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("This week").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("Weekly distraction time").assertIsDisplayed()
+            composeRule.onNodeWithText("This week").assertIsDisplayed()
 
             composeRule.onNodeWithTag("home_period_month").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Monthly distraction time").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("This month").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("Monthly distraction time").assertIsDisplayed()
+            composeRule.onNodeWithText("This month").assertIsDisplayed()
             composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Hourly rhythm (month total)"))
             composeRule.onNodeWithText("Hourly rhythm (month total)").assertIsDisplayed()
 
             composeRule.onNodeWithTag("today_list").performScrollToIndex(0)
             composeRule.onNodeWithTag("home_period_today").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Distraction time").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Choose distractions").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Top three distractions"))
             composeRule.onNodeWithText("Top three distractions").assertIsDisplayed()
-
-            composeRule.onNodeWithText("Apps").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("ReelStream").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithText("ReelStream").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("Visit timeline").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithText("Longest visit").assertIsDisplayed()
-            Espresso.pressBack()
         } else {
             composeRule.waitUntil(timeoutMillis = 10_000L) {
-                composeRule.onAllNodesWithText("Choose distracting apps").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithText("Set your daily goal & distracting apps").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("Skip").performClick()
+
+            // First tab is now App Lock (always enforced)
             composeRule.waitUntil(timeoutMillis = 10_000L) {
-                composeRule.onAllNodesWithText("Choose distractions").fetchSemanticsNodes().isNotEmpty()
+                composeRule.onAllNodesWithTag("app_lock_enforced_badge").fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("Apps").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
-                composeRule.onAllNodesWithText("All apps").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onNodeWithTag("app_lock_enforced_badge").assertIsDisplayed()
+
+            // Switch to Today tab (3rd tab)
+            composeRule.onNodeWithTag("nav_tab_TODAY").performClick()
+            composeRule.waitUntil(timeoutMillis = 10_000L) {
+                composeRule.onAllNodesWithText("Choose distractions").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithText("Distraction time").fetchSemanticsNodes().isNotEmpty()
             }
         }
 
-        // Verify Recaps tab & Story / Summary
-        composeRule.onNodeWithText("Recaps").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Saved archive").fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("Saved archive").assertIsDisplayed()
+        // Verify Recaps lives down below in the Today tab
+        composeRule.onNodeWithTag("today_list").performScrollToNode(hasText("Monthly & annual recaps"))
+        composeRule.onNodeWithText("Monthly & annual recaps").assertIsDisplayed()
         val playNodes = composeRule.onAllNodesWithText("Play story").fetchSemanticsNodes()
         if (playNodes.isNotEmpty()) {
             composeRule.onAllNodesWithText("Play story").onFirst().performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(5_000L) {
                 composeRule.onAllNodesWithText("Summary").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("Summary").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.waitUntil(5_000L) {
                 composeRule.onAllNodesWithText("Play cards").fetchSemanticsNodes().isNotEmpty()
             }
             Espresso.pressBack()
         }
 
-        // Verify Settings tab
+        // Verify Apps tab (2nd tab)
+        composeRule.onNodeWithTag("nav_tab_APPS").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
-            composeRule.onAllNodesWithText("Settings").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("All apps").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.onNodeWithText("All apps").assertIsDisplayed()
+
+        // Verify Settings tab (4th tab)
+        composeRule.onNodeWithTag("nav_tab_SETTINGS").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Tracking").fetchSemanticsNodes().isNotEmpty()
         }

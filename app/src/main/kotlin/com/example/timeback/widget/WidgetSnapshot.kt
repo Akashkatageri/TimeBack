@@ -26,7 +26,6 @@ data class WidgetSnapshot(
     val hasConsent: Boolean = false,
     val permissionLost: Boolean = false,
     val trackingPaused: Boolean = false,
-    val demoModeActive: Boolean = false,
     val hasClassifiedApps: Boolean = false,
     val budgetMinutes: Int? = null,
     val distractionMinutes: Long = 0L,

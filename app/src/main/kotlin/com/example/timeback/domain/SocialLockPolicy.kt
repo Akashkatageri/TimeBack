@@ -13,10 +13,25 @@ data class SocialAppPreset(
  */
 object SocialLockPolicy {
 
-    const val MIN_PASSWORD_LENGTH = 20
     const val MINDFUL_WAIT_SECONDS = 10
-    const val RESET_COOLDOWN_MS = 24L * TimeFormatting.MILLIS_PER_HOUR
     const val SELF_PACKAGE_NAME = "com.example.timeback"
+
+    val CHALLENGE_SENTENCES: List<String> = listOf(
+        "Opening this feed trades deep focus for short scrolling right now",
+        "My time matters more than endless feeds so this check stays brief",
+        "Taking a quick look now and leaving the moment this timer stops",
+        "Choosing real goals over passive scrolling when the clock runs out",
+        "Using the web version saves my attention instead of mindless taps",
+        "Pause and check whether opening this app helps your day right now",
+        "Every minute kept away from feeds goes back to things I truly value",
+        "Staying intentional for one short check then getting back to work",
+    )
+
+    val TAMPER_CHALLENGE_SENTENCES: List<String> = listOf(
+        "I accept that weakening this social guard invites more distraction right now",
+        "Turning down my focus limits removes a boundary I set for better habits",
+        "I am choosing to loosen my app lock restriction rather than keeping my rule",
+    )
 
     val EXCLUDED_PACKAGES: Set<String> = setOf(
         "com.whatsapp",
@@ -99,24 +114,33 @@ object SocialLockPolicy {
             ?: packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
     }
 
-    /**
-     * Validates a newly chosen or updated app-lock password.
-     * Biometrics are never permitted; password must be at least 20 characters long.
-     */
-    fun validateNewPassword(password: String, confirmation: String): String? {
-        if (password.length < MIN_PASSWORD_LENGTH) {
-            return "Password must be at least $MIN_PASSWORD_LENGTH characters (${password.length}/$MIN_PASSWORD_LENGTH)."
+    fun pickChallengeSentence(seed: Long = System.currentTimeMillis()): String {
+        val index = ((seed ushr 4) % CHALLENGE_SENTENCES.size.toLong()).toInt().let {
+            if (it < 0) -it else it
         }
-        if (password.isBlank()) {
-            return "Password cannot be blank whitespace."
+        return CHALLENGE_SENTENCES[index]
+    }
+
+    fun pickTamperChallengeSentence(seed: Long = System.currentTimeMillis()): String {
+        val index = ((seed ushr 4) % TAMPER_CHALLENGE_SENTENCES.size.toLong()).toInt().let {
+            if (it < 0) -it else it
         }
-        val nonWhitespaceCount = password.count { !it.isWhitespace() }
-        if (nonWhitespaceCount < MIN_PASSWORD_LENGTH / 2) {
-            return "Include at least ${MIN_PASSWORD_LENGTH / 2} non-space characters."
+        return TAMPER_CHALLENGE_SENTENCES[index]
+    }
+
+    fun matchesChallengeSentence(typed: String, target: String): Boolean {
+        val normalizedTyped = typed.trim().replace(Regex("\\s+"), " ")
+        val normalizedTarget = target.trim().replace(Regex("\\s+"), " ")
+        return normalizedTyped.isNotEmpty() &&
+            normalizedTyped.equals(normalizedTarget, ignoreCase = true)
+    }
+
+    fun matchedPrefixLength(typed: String, target: String): Int {
+        val limit = minOf(typed.length, target.length)
+        var matched = 0
+        while (matched < limit && typed[matched].equals(target[matched], ignoreCase = true)) {
+            matched += 1
         }
-        if (password != confirmation) {
-            return "Passwords do not match."
-        }
-        return null
+        return matched
     }
 }

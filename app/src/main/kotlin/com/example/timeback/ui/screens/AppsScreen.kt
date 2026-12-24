@@ -3,6 +3,7 @@ package com.example.timeback.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,17 +22,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,17 +41,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.AppPeriodSummary
 import com.example.timeback.domain.AppSortOrder
 import com.example.timeback.domain.RangeFilter
+import com.example.timeback.domain.SocialLockEngine
 import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.ui.TimebackUiState
 import com.example.timeback.ui.components.AppLabelBadge
 import com.example.timeback.ui.components.ClassifyAppDialog
+import com.example.timeback.ui.components.CompactPillButton
+import com.example.timeback.ui.components.PillSegmentOptionRow
+import com.example.timeback.ui.components.TimebackCard
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -65,6 +69,7 @@ fun AppsScreen(
     onLabelFilterChange: (AppLabel?) -> Unit,
     onAppClick: (String) -> Unit,
     onClassifyApp: (packageName: String, displayName: String, newLabel: AppLabel, updateRetained: Boolean) -> Unit,
+    onOpenAppLockSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var classifyingApp by remember { mutableStateOf<AppPeriodSummary?>(null) }
@@ -87,36 +92,37 @@ fun AppsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(
-                text = "All apps",
-                style = MaterialTheme.typography.headlineMedium,
-            )
-            Text(
-                text = "Every observed app in this profile, including brief visits.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "All apps",
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Text(
+                        text = "Every observed app in this profile",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                CompactPillButton(
+                    text = "App Lock",
+                    onClick = onOpenAppLockSettings,
+                )
+            }
         }
 
-        // Day / Week / Month / Year switch
+        // Day / Week / Month / Year pill switcher
         item {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val options = listOf(
-                    RangeFilter.DAY to "Day",
-                    RangeFilter.WEEK to "Week",
-                    RangeFilter.MONTH to "Month",
-                    RangeFilter.YEAR to "Year",
-                )
-                options.forEachIndexed { idx, (filter, label) ->
-                    SegmentedButton(
-                        selected = uiState.appsRangeFilter == filter,
-                        onClick = { onSelectRangeFilter(filter) },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                    ) {
-                        Text(label, maxLines = 1)
-                    }
-                }
-            }
+            val filters = listOf(RangeFilter.DAY, RangeFilter.WEEK, RangeFilter.MONTH, RangeFilter.YEAR)
+            PillSegmentOptionRow(
+                labels = listOf("Day", "Week", "Month", "Year"),
+                selectedIndex = filters.indexOf(uiState.appsRangeFilter).coerceAtLeast(0),
+                onSelect = { idx -> onSelectRangeFilter(filters[idx]) },
+            )
         }
 
         // Date step controls
@@ -172,6 +178,12 @@ fun AppsScreen(
                     }
                 },
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+                    unfocusedBorderColor = Color.Transparent,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -219,22 +231,20 @@ fun AppsScreen(
 
         if (uiState.filteredAppsList.isEmpty()) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    ),
-                    shape = RoundedCornerShape(18.dp),
-                ) {
+                TimebackCard {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Text(
-                            text = "No apps observed for this filter",
+                            text = if (uiState.hasUsageAccess) "No apps observed for this filter" else "Waiting for usage data",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Try switching the date range or clearing your search.",
+                            text = if (uiState.hasUsageAccess) {
+                                "Try switching the date range or clearing your search."
+                            } else {
+                                "Connect Usage Access from Today or Settings to inspect observed apps, or configure App Lock anytime."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -243,16 +253,13 @@ fun AppsScreen(
             }
         } else {
             items(uiState.filteredAppsList, key = { it.packageName }) { app ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable { onAppClick(app.packageName) },
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
-                    shape = RoundedCornerShape(16.dp),
+                val isLocked = SocialLockEngine.isPackageSelectedForLock(app.packageName, uiState.socialLockConfig)
+                TimebackCard(
+                    cornerRadius = 18.dp,
+                    onClick = { onAppClick(app.packageName) },
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -261,35 +268,50 @@ fun AppsScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            Spacer(modifier = Modifier.height(3.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 AppLabelBadge(
                                     label = app.appLabel,
                                     modifier = Modifier.clickable { classifyingApp = app },
                                 )
+                                if (isLocked) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(999.dp),
+                                    ) {
+                                        Text(
+                                            text = "Locked",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = "${app.visitCount} ${if (app.visitCount == 1) "visit" else "visits"}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Text(
                                 text = TimeFormatting.formatDurationFromMs(app.totalMs),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
-                            TextButton(
+                            CompactPillButton(
+                                text = "Label",
                                 onClick = { classifyingApp = app },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            ) {
-                                Text("Label")
-                            }
+                            )
                         }
                     }
                 }

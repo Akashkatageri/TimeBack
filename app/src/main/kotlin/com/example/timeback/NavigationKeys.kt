@@ -4,11 +4,14 @@ import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 
 enum class TopDestination(val label: String) {
-    TODAY("Today"),
+    LOCK("App Lock"),
     APPS("Apps"),
-    RECAPS("Recaps"),
+    TODAY("Today"),
     SETTINGS("Settings"),
 }
+
+@Serializable
+data object RecapsRoute : NavKey
 
 @Serializable
 data class AppDetailRoute(val packageName: String) : NavKey

@@ -185,13 +185,13 @@ object SocialLockEngine {
 
     /**
      * Evaluates whether switching from [oldConfig] to [newConfig] weakens protection and therefore
-     * requires entering the long lock password first.
+     * requires typing the displayed tamper confirmation sentence without pasting.
      */
-    fun requiresTamperPassword(
+    fun requiresTamperChallenge(
         oldConfig: SocialLockConfig,
         newConfig: SocialLockConfig,
     ): Boolean {
-        if (!oldConfig.enabled || !oldConfig.hasPassword) return false
+        if (!oldConfig.enabled) return false
         if (!newConfig.enabled) return true
         if (newConfig.hourlyCapMinutes > oldConfig.hourlyCapMinutes) return true
         if ((oldConfig.lockedPackages - newConfig.lockedPackages).isNotEmpty()) return true
@@ -205,10 +205,37 @@ object SocialLockEngine {
         config: SocialLockConfig,
     ): Boolean {
         if (!config.enabled) return false
+        return isPackageSelectedForLock(packageName, config)
+    }
+
+    /**
+     * Returns true if [packageName] is selected in [config] (independent of whether the master
+     * lock switch is currently ON), while always excluding WhatsApp and Timeback itself.
+     */
+    fun isPackageSelectedForLock(
+        packageName: String,
+        config: SocialLockConfig,
+    ): Boolean {
         if (SocialLockPolicy.isPermanentlyExcluded(packageName)) return false
         if (SocialLockPolicy.isYouTubePackage(packageName)) {
             return config.youtubeLockMode != YouTubeLockMode.OFF
         }
         return packageName in config.lockedPackages
+    }
+
+    /**
+     * Filters installed launcher apps down to selectable lock candidates (excluding WhatsApp,
+     * YouTube, Chrome, and default preset packages which have dedicated controls).
+     */
+    fun selectableCustomApps(
+        installedUserApps: List<Pair<String, String>>,
+    ): List<Pair<String, String>> {
+        val presetPkgs = SocialLockPolicy.DEFAULT_LOCKED_PACKAGES
+        return installedUserApps.filter { (pkg, _) ->
+            !SocialLockPolicy.isPermanentlyExcluded(pkg) &&
+                !SocialLockPolicy.isYouTubePackage(pkg) &&
+                !SocialLockPolicy.isChromePackage(pkg) &&
+                pkg !in presetPkgs
+        }
     }
 }

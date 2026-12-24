@@ -34,7 +34,6 @@ import com.example.timeback.domain.TimeRegainedSummary
 import com.example.timeback.domain.TimeZoneRule
 import com.example.timeback.domain.UsageAggregator
 import com.example.timeback.domain.UsageSessionBuilder
-import com.example.timeback.lock.SocialPasswordHasher
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.widget.TimebackWidgetUpdater
 import com.example.timeback.widget.WidgetAppRow
@@ -63,7 +62,6 @@ data class TimebackStateSnapshot(
     val timeZoneRules: List<TimeZoneRule>,
     val recaps: List<RecapStoryPayload>,
     val reportingClock: ReportingClock,
-    val isDemo: Boolean,
     val socialLockStats: SocialLockStats = SocialLockStats(),
     val lockWindows: List<SocialUsageInterval> = emptyList(),
 )
@@ -84,7 +82,6 @@ class TimebackRepository(
     private val syncMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    private val _demoDataset = MutableStateFlow<DemoDataset?>(null)
     private val _syncInProgress = MutableStateFlow(false)
     val syncInProgress: Flow<Boolean> = _syncInProgress
 
@@ -100,7 +97,6 @@ class TimebackRepository(
         dao.observeAllGaps(),
         dao.observeTimeZoneRules(),
         dao.observeRecaps(),
-        _demoDataset,
         lockDataFlow,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -115,9 +111,8 @@ class TimebackRepository(
         val tzEntities = values[4] as List<TimeZoneRuleEntity>
         @Suppress("UNCHECKED_CAST")
         val recapEntities = values[5] as List<RecapEntity>
-        val demo = values[6] as DemoDataset?
         @Suppress("UNCHECKED_CAST")
-        val lockPair = values[7] as Pair<List<SocialLockWindowEntity>, List<SocialLockEventEntity>>
+        val lockPair = values[6] as Pair<List<SocialLockWindowEntity>, List<SocialLockEventEntity>>
 
         val hasAccess = usageSource.hasUsageAccess()
         val rules = if (tzEntities.isEmpty()) {
@@ -152,56 +147,30 @@ class TimebackRepository(
             nextRefillAtMs = rollingQuota.nextRefillAtMs,
         )
 
-        if (!hasAccess && settings.demoModeActive) {
-            val activeDemo = demo ?: DemoDataProvider.buildDemoDataset(nowMs, clock.currentZone(nowMs)).also {
-                _demoDataset.value = it
-            }
-            val demoRecaps = activeDemo.recaps.mapNotNull { entity ->
-                runCatching { json.decodeFromString<RecapStoryPayload>(entity.storyJson) }.getOrNull()
-            }
-            TimebackStateSnapshot(
-                settings = settings.copy(
-                    consentGrantedAtMs = activeDemo.consentStartMs,
-                    dailyBudgetMinutes = settings.dailyBudgetMinutes ?: activeDemo.suggestedBudgetMinutes,
-                ),
-                hasUsageAccess = false,
-                apps = activeDemo.apps,
-                visits = activeDemo.visits.map { it.toEffectiveVisit() },
-                gaps = emptyList(),
-                timeZoneRules = rules,
-                recaps = demoRecaps,
-                reportingClock = clock,
-                isDemo = true,
-                socialLockStats = socialLockStats,
-                lockWindows = domainWindows,
-            )
-        } else {
-            val parsedRecaps = recapEntities.mapNotNull { entity ->
-                runCatching { json.decodeFromString<RecapStoryPayload>(entity.storyJson) }.getOrNull()
-            }
-            TimebackStateSnapshot(
-                settings = settings,
-                hasUsageAccess = hasAccess,
-                apps = realApps,
-                visits = realVisits.map { it.toEffectiveVisit() },
-                gaps = realGaps.map {
-                    ComputedGap(
-                        id = it.id,
-                        startMs = it.startMs,
-                        endMs = it.endMs,
-                        reportingStartDate = it.reportingStartDate,
-                        reportingEndDate = it.reportingEndDate,
-                        reason = it.reason,
-                    )
-                },
-                timeZoneRules = rules,
-                recaps = parsedRecaps,
-                reportingClock = clock,
-                isDemo = false,
-                socialLockStats = socialLockStats,
-                lockWindows = domainWindows,
-            )
+        val parsedRecaps = recapEntities.mapNotNull { entity ->
+            runCatching { json.decodeFromString<RecapStoryPayload>(entity.storyJson) }.getOrNull()
         }
+        TimebackStateSnapshot(
+            settings = settings,
+            hasUsageAccess = hasAccess,
+            apps = realApps,
+            visits = realVisits.map { it.toEffectiveVisit() },
+            gaps = realGaps.map {
+                ComputedGap(
+                    id = it.id,
+                    startMs = it.startMs,
+                    endMs = it.endMs,
+                    reportingStartDate = it.reportingStartDate,
+                    reportingEndDate = it.reportingEndDate,
+                    reason = it.reason,
+                )
+            },
+            timeZoneRules = rules,
+            recaps = parsedRecaps,
+            reportingClock = clock,
+            socialLockStats = socialLockStats,
+            lockWindows = domainWindows,
+        )
     }
 
     suspend fun ensureInitialized() {
@@ -212,14 +181,6 @@ class TimebackRepository(
                     zoneId = ZoneId.systemDefault().id,
                     createdAtMs = nowProvider(),
                 )
-            )
-        }
-        val current = preferences.current()
-        if (!usageSource.hasUsageAccess() && current.demoModeActive && _demoDataset.value == null) {
-            val clock = loadReportingClock()
-            _demoDataset.value = DemoDataProvider.buildDemoDataset(
-                nowProvider(),
-                clock.currentZone(nowProvider()),
             )
         }
     }
@@ -239,7 +200,6 @@ class TimebackRepository(
             if (!preferences.current().let { it.consentGrantedAtMs != null }) {
                 putLong(AppPreferences.KEY_CONSENT_AT_MS, nowMs)
             }
-            putBoolean(AppPreferences.KEY_DEMO_MODE, false)
             putBoolean(AppPreferences.KEY_LAST_PERM_GRANTED, true)
             putBoolean(AppPreferences.KEY_TRACKING_PAUSED, false)
             remove(AppPreferences.KEY_PERM_LOST_MS)
@@ -250,7 +210,6 @@ class TimebackRepository(
                 putBoolean(AppPreferences.KEY_ONBOARDING_DONE, true)
             }
         }
-        _demoDataset.value = null
 
         val installed = usageSource.getInstalledUserApps().toMap()
         if (selectedDistractionPackages.isNotEmpty()) {
@@ -272,38 +231,7 @@ class TimebackRepository(
         preferences.update {
             putBoolean(AppPreferences.KEY_ONBOARDING_DONE, true)
         }
-    }
-
-    suspend fun enableDemoMode() {
-        ensureInitialized()
-        val nowMs = nowProvider()
-        val clock = loadReportingClock()
-        _demoDataset.value = DemoDataProvider.buildDemoDataset(nowMs, clock.currentZone(nowMs))
-        preferences.update {
-            putBoolean(AppPreferences.KEY_DEMO_MODE, true)
-            putBoolean(AppPreferences.KEY_ONBOARDING_DONE, true)
-        }
-        refreshWidgetSnapshotAndWidgets(nowMs)
-    }
-
-    suspend fun retryUsageAccessFromDemo(): Boolean {
-        val hasAccess = usageSource.hasUsageAccess()
-        if (hasAccess) {
-            val nowMs = nowProvider()
-            _demoDataset.value = null
-            preferences.update {
-                if (!preferences.current().let { it.consentGrantedAtMs != null }) {
-                    putLong(AppPreferences.KEY_CONSENT_AT_MS, nowMs)
-                }
-                putBoolean(AppPreferences.KEY_DEMO_MODE, false)
-                putBoolean(AppPreferences.KEY_LAST_PERM_GRANTED, true)
-                putBoolean(AppPreferences.KEY_TRACKING_PAUSED, false)
-                remove(AppPreferences.KEY_PERM_LOST_MS)
-            }
-            scheduleWorkHook(appContext)
-            syncNow(manual = true)
-        }
-        return hasAccess
+        refreshWidgetSnapshotAndWidgets(nowProvider())
     }
 
     /**
@@ -321,7 +249,7 @@ class TimebackRepository(
                 val hasAccess = usageSource.hasUsageAccess()
 
                 if (settings.consentGrantedAtMs == null) {
-                    if (hasAccess && settings.onboardingCompleted && !settings.demoModeActive) {
+                    if (hasAccess && settings.onboardingCompleted) {
                         preferences.update {
                             putLong(AppPreferences.KEY_CONSENT_AT_MS, nowMs)
                             putBoolean(AppPreferences.KEY_LAST_PERM_GRANTED, true)
@@ -500,23 +428,6 @@ class TimebackRepository(
         displayNameFallback: String? = null,
     ) {
         val nowMs = nowProvider()
-        val state = stateFlow.first()
-        if (state.isDemo) {
-            val demo = _demoDataset.value ?: return
-            val updatedApps = demo.apps.map { app ->
-                if (app.packageName == packageName) app.copy(label = newLabel, labelUpdatedAtMs = nowMs) else app
-            }
-            val updatedVisits = if (updateRetainedHistory) {
-                demo.visits.map { visit ->
-                    if (visit.packageName == packageName) visit.copy(appliedAppLabel = newLabel) else visit
-                }
-            } else demo.visits
-            _demoDataset.value = demo.copy(apps = updatedApps, visits = updatedVisits)
-            recomputeDemoRecaps(nowMs)
-            refreshWidgetSnapshotAndWidgets(nowMs)
-            return
-        }
-
         val existing = dao.getApp(packageName)
         if (existing == null) {
             dao.upsertApp(
@@ -544,18 +455,6 @@ class TimebackRepository(
      */
     suspend fun overrideVisit(visitId: String, overrideLabel: AppLabel?) {
         val nowMs = nowProvider()
-        val state = stateFlow.first()
-        if (state.isDemo) {
-            val demo = _demoDataset.value ?: return
-            val updatedVisits = demo.visits.map { v ->
-                if (v.id == visitId) v.copy(sessionOverrideLabel = overrideLabel) else v
-            }
-            _demoDataset.value = demo.copy(visits = updatedVisits)
-            recomputeDemoRecaps(nowMs)
-            refreshWidgetSnapshotAndWidgets(nowMs)
-            return
-        }
-
         dao.updateVisitOverride(visitId, overrideLabel)
         recalculateAllSavedRecaps(nowMs)
         refreshWidgetSnapshotAndWidgets(nowMs)
@@ -650,41 +549,17 @@ class TimebackRepository(
         refreshWidgetSnapshotAndWidgets(nowMs)
     }
 
-    fun verifySocialLockPassword(candidate: String): Boolean {
-        return SocialPasswordHasher.verifyPassword(candidate, preferences.current().socialPasswordHash)
-    }
-
-    suspend fun saveSocialLockPassword(newPassword: String) {
-        val hash = SocialPasswordHasher.hashPassword(newPassword)
-        preferences.update {
-            putString(AppPreferences.KEY_SOCIAL_PASSWORD_HASH, hash)
-            remove(AppPreferences.KEY_SOCIAL_RESET_REQUEST_MS)
-        }
-    }
-
     suspend fun updateSocialLockConfig(config: SocialLockConfig) {
         val filteredPackages = SocialLockPolicy.filterAllowedCustomPackages(config.lockedPackages)
         val capMin = if (config.hourlyCapMinutes <= 5) 5 else 10
         preferences.update {
-            putBoolean(AppPreferences.KEY_SOCIAL_LOCK_ENABLED, config.enabled)
+            // Social App Lock is mandatory and cannot be disabled globally.
+            putBoolean(AppPreferences.KEY_SOCIAL_LOCK_ENABLED, true)
             putInt(AppPreferences.KEY_SOCIAL_HOURLY_CAP_MIN, capMin)
             putStringSet(AppPreferences.KEY_SOCIAL_LOCKED_PACKAGES, filteredPackages)
             putString(AppPreferences.KEY_SOCIAL_YT_MODE, config.youtubeLockMode.name)
             putBoolean(AppPreferences.KEY_SOCIAL_CHROME_GUARD_ENABLED, config.chromeSocialGuardEnabled)
         }
-    }
-
-    suspend fun requestSocialPasswordReset() {
-        val nowMs = nowProvider()
-        preferences.update {
-            if (!preferences.current().let { it.socialPasswordResetRequestedAtMs != null }) {
-                putLong(AppPreferences.KEY_SOCIAL_RESET_REQUEST_MS, nowMs)
-            }
-        }
-    }
-
-    suspend fun cancelSocialPasswordReset() {
-        preferences.update { remove(AppPreferences.KEY_SOCIAL_RESET_REQUEST_MS) }
     }
 
     suspend fun recordLockWindow(slice: SocialUsageInterval) {
@@ -718,20 +593,15 @@ class TimebackRepository(
         dao.pruneLockEventsBefore(nowMs - 14L * 86_400_000L)
     }
 
-    suspend fun deleteAllData(verifiedLockPassword: String? = null): Boolean {
+    suspend fun deleteAllData(verifiedLockChallenge: Boolean = false): Boolean {
         val current = preferences.current()
-        if (current.socialLockEnabled && !current.socialPasswordHash.isNullOrBlank()) {
-            if (verifiedLockPassword == null ||
-                !SocialPasswordHasher.verifyPassword(verifiedLockPassword, current.socialPasswordHash)
-            ) {
-                return false
-            }
+        if (current.socialLockEnabled && !verifiedLockChallenge) {
+            return false
         }
         syncMutex.withLock {
             cancelWorkHook(appContext)
             TimebackNotifications.cancelAllNotifications(appContext)
             dao.deleteAllTrackingData()
-            _demoDataset.value = null
             preferences.clearAll()
             preferences.update {
                 putBoolean(AppPreferences.KEY_TRACKING_PAUSED, true)
@@ -832,11 +702,6 @@ class TimebackRepository(
     }
 
     private suspend fun recalculateAllSavedRecaps(nowMs: Long) {
-        val state = stateFlow.first()
-        if (state.isDemo) {
-            recomputeDemoRecaps(nowMs)
-            return
-        }
         val saved = dao.getAllRecaps()
         if (saved.isEmpty()) return
         val clock = loadReportingClock()
@@ -876,37 +741,6 @@ class TimebackRepository(
                 storyJson = json.encodeToString(payload),
             )
         }
-    }
-
-    private suspend fun recomputeDemoRecaps(nowMs: Long) {
-        val demo = _demoDataset.value ?: return
-        val clock = loadReportingClock()
-        val settings = preferences.current()
-        val appMap = demo.apps.associate { it.packageName to (it.displayName to it.label) }
-        val effectiveVisits = demo.visits.map { it.toEffectiveVisit() }
-        val updatedRecaps = demo.recaps.map { entity ->
-            val spec = RecapEditionSpec(
-                editionKey = entity.editionKey,
-                kind = entity.kind,
-                title = entity.title,
-                periodStartDate = LocalDate.parse(entity.periodStartDate),
-                periodEndDate = LocalDate.parse(entity.periodEndDate),
-                releaseDate = LocalDate.parse(entity.releaseDate),
-                notificationId = entity.notificationId,
-            )
-            val payload = RecapStoryGenerator.generate(
-                spec = spec,
-                visits = effectiveVisits,
-                appLabels = appMap,
-                gaps = emptyList(),
-                clock = clock,
-                consentStartMs = demo.consentStartMs,
-                nowMs = nowMs,
-                currentBudgetMinutes = settings.dailyBudgetMinutes ?: demo.suggestedBudgetMinutes,
-            )
-            entity.copy(generatedAtMs = nowMs, storyJson = json.encodeToString(payload))
-        }
-        _demoDataset.value = demo.copy(recaps = updatedRecaps)
     }
 
     private suspend fun evaluateDailyBudgetAlert(nowMs: Long, clock: ReportingClock) {
@@ -959,15 +793,14 @@ class TimebackRepository(
             nowMs = nowMs,
         )
 
-        val permissionLost = !state.hasUsageAccess && !state.isDemo && state.settings.consentGrantedAtMs != null
+        val permissionLost = !state.hasUsageAccess && state.settings.consentGrantedAtMs != null
 
         val snapshot = WidgetSnapshot(
             reportingDate = todayStr,
             zoneId = state.reportingClock.currentZone(nowMs).id,
-            hasConsent = state.settings.consentGrantedAtMs != null || state.isDemo,
+            hasConsent = state.settings.consentGrantedAtMs != null,
             permissionLost = permissionLost,
             trackingPaused = state.settings.trackingPaused,
-            demoModeActive = state.isDemo,
             hasClassifiedApps = todaySummary.hasClassifiedApps,
             budgetMinutes = state.settings.dailyBudgetMinutes,
             distractionMinutes = todaySummary.distractionMinutes,

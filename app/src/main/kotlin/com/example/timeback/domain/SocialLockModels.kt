@@ -78,8 +78,7 @@ data class RollingQuotaResult(
 }
 
 data class SocialLockConfig(
-    val enabled: Boolean = false,
-    val hasPassword: Boolean = false,
+    val enabled: Boolean = true,
     val hourlyCapMinutes: Int = 10,
     val lockedPackages: Set<String> = SocialLockPolicy.DEFAULT_LOCKED_PACKAGES,
     val youtubeLockMode: YouTubeLockMode = YouTubeLockMode.SHORTS_ONLY,

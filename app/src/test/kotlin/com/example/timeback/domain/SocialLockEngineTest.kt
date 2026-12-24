@@ -1,6 +1,5 @@
 package com.example.timeback.domain
 
-import com.example.timeback.lock.SocialPasswordHasher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -95,44 +94,46 @@ class SocialLockEngineTest {
     }
 
     @Test
-    fun tamperDetectionRequiresPasswordOnlyWhenWeakeningEnabledRules() {
+    fun tamperDetectionRequiresChallengeOnlyWhenWeakeningEnabledRules() {
         val base = SocialLockConfig(
             enabled = true,
-            hasPassword = true,
             hourlyCapMinutes = 5,
             lockedPackages = setOf("com.instagram.android", "com.reddit.frontpage"),
             youtubeLockMode = YouTubeLockMode.FULL_APP,
             chromeSocialGuardEnabled = true,
         )
 
-        // Tightening / adding packages does not require password
+        // Tightening / adding packages does not require tamper challenge
         assertFalse(
-            SocialLockEngine.requiresTamperPassword(
+            SocialLockEngine.requiresTamperChallenge(
                 base,
                 base.copy(lockedPackages = base.lockedPackages + "com.twitter.android"),
             )
         )
-        // Turning off requires password
-        assertTrue(SocialLockEngine.requiresTamperPassword(base, base.copy(enabled = false)))
-        // Increasing 5m -> 10m requires password
-        assertTrue(SocialLockEngine.requiresTamperPassword(base, base.copy(hourlyCapMinutes = 10)))
-        // Removing Reddit requires password
-        assertTrue(SocialLockEngine.requiresTamperPassword(base, base.copy(lockedPackages = setOf("com.instagram.android"))))
-        // Weakening YouTube Full -> Shorts or Off requires password
-        assertTrue(SocialLockEngine.requiresTamperPassword(base, base.copy(youtubeLockMode = YouTubeLockMode.SHORTS_ONLY)))
-        // Turning off Chrome guard requires password
-        assertTrue(SocialLockEngine.requiresTamperPassword(base, base.copy(chromeSocialGuardEnabled = false)))
+        // Turning off requires confirmation sentence
+        assertTrue(SocialLockEngine.requiresTamperChallenge(base, base.copy(enabled = false)))
+        // Increasing 5m -> 10m requires confirmation sentence
+        assertTrue(SocialLockEngine.requiresTamperChallenge(base, base.copy(hourlyCapMinutes = 10)))
+        // Removing Reddit requires confirmation sentence
+        assertTrue(SocialLockEngine.requiresTamperChallenge(base, base.copy(lockedPackages = setOf("com.instagram.android"))))
+        // Weakening YouTube Full -> Shorts or Off requires confirmation sentence
+        assertTrue(SocialLockEngine.requiresTamperChallenge(base, base.copy(youtubeLockMode = YouTubeLockMode.SHORTS_ONLY)))
+        // Turning off Chrome guard requires confirmation sentence
+        assertTrue(SocialLockEngine.requiresTamperChallenge(base, base.copy(chromeSocialGuardEnabled = false)))
     }
 
     @Test
-    fun passwordValidationAndPbkdf2HashingWorkEndToEnd() {
-        assertNotNull(SocialLockPolicy.validateNewPassword("shortpass", "shortpass"))
-        assertNotNull(SocialLockPolicy.validateNewPassword("twenty+char-password1", "different+password1234"))
-        assertNull(SocialLockPolicy.validateNewPassword("my calm focus boundary 2026", "my calm focus boundary 2026"))
+    fun challengeSentenceMatchingAndPrefixTrackingWorkAccurately() {
+        val target = SocialLockPolicy.CHALLENGE_SENTENCES.first()
+        assertTrue(SocialLockPolicy.matchesChallengeSentence(target, target))
+        assertTrue(SocialLockPolicy.matchesChallengeSentence(target.lowercase(), target))
+        assertTrue(SocialLockPolicy.matchesChallengeSentence("  ${target.lowercase()}   ", target))
+        assertFalse(SocialLockPolicy.matchesChallengeSentence(target.dropLast(5), target))
+        assertFalse(SocialLockPolicy.matchesChallengeSentence("", target))
 
-        val hash = SocialPasswordHasher.hashPassword("my calm focus boundary 2026")
-        assertTrue(SocialPasswordHasher.verifyPassword("my calm focus boundary 2026", hash))
-        assertFalse(SocialPasswordHasher.verifyPassword("wrong password candidate!!", hash))
+        assertEquals(10, SocialLockPolicy.matchedPrefixLength(target.take(10), target))
+        assertEquals(5, SocialLockPolicy.matchedPrefixLength(target.take(5) + "X", target))
+        assertTrue(SocialLockPolicy.TAMPER_CHALLENGE_SENTENCES.isNotEmpty())
     }
 
     @Test
@@ -148,5 +149,29 @@ class SocialLockEngineTest {
         assertNull(ChromeSocialGuardMatcher.matchRestrictedUrl("https://developer.android.com/guide"))
         assertNull(ChromeSocialGuardMatcher.matchRestrictedUrl("web.whatsapp.com"))
         assertNull(ChromeSocialGuardMatcher.matchRestrictedUrl("instagram login search query"))
+    }
+
+    @Test
+    fun appSelectionHelpersFilterExcludedAppsAndReportLockState() {
+        val cfg = SocialLockConfig(
+            enabled = false,
+            lockedPackages = setOf("com.instagram.android", "com.custom.app"),
+            youtubeLockMode = YouTubeLockMode.SHORTS_ONLY,
+        )
+        assertTrue(SocialLockEngine.isPackageSelectedForLock("com.instagram.android", cfg))
+        assertTrue(SocialLockEngine.isPackageSelectedForLock("com.custom.app", cfg))
+        assertTrue(SocialLockEngine.isPackageSelectedForLock("com.google.android.youtube", cfg))
+        assertFalse(SocialLockEngine.isPackageSelectedForLock("com.whatsapp", cfg))
+
+        val candidates = SocialLockEngine.selectableCustomApps(
+            listOf(
+                "com.whatsapp" to "WhatsApp",
+                "com.instagram.android" to "Instagram",
+                "com.google.android.youtube" to "YouTube",
+                "com.android.chrome" to "Chrome",
+                "com.custom.app" to "Custom App",
+            )
+        )
+        assertEquals(listOf("com.custom.app" to "Custom App"), candidates)
     }
 }

@@ -2,12 +2,15 @@ package com.example.timeback.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,8 +51,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,6 +72,154 @@ import com.example.timeback.ui.theme.rememberReducedMotion
 import com.example.timeback.ui.theme.unclassifiedColor
 import java.text.DateFormat
 import java.util.Date
+
+@Composable
+fun TimebackCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+    cornerRadius: Dp = 20.dp,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val baseModifier = if (onClick != null) {
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick)
+    } else {
+        modifier.fillMaxWidth()
+    }
+    Surface(
+        modifier = baseModifier,
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(0.75.dp, borderColor),
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+fun CompactPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val container = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceContainer
+        emphasized -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentCol = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        emphasized -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color = container,
+        contentColor = contentCol,
+        modifier = modifier,
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun PillSegmentOptionRow(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    testTags: List<String> = emptyList(),
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            labels.forEachIndexed { index, label ->
+                val active = index == selectedIndex
+                val tag = testTags.getOrNull(index)
+                Surface(
+                    selected = active,
+                    onClick = { onSelect(index) },
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                    shadowElevation = if (active) 0.5.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .let { base -> if (tag != null) base.testTag(tag) else base },
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun IconBadge(
+    icon: ImageVector,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+    size: Dp = 40.dp,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(size * 0.54f),
+            )
+        }
+    }
+}
 
 @Composable
 fun AppLabelBadge(
@@ -100,6 +255,10 @@ fun BudgetProgressRing(
     centerSubtitle: String,
     modifier: Modifier = Modifier,
     size: Dp = 112.dp,
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    activeColor: Color = if (isOverBudget) distractionColor() else MaterialTheme.colorScheme.primary,
+    titleColor: Color = if (isOverBudget) distractionColor() else MaterialTheme.colorScheme.onSurface,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val reducedMotion = rememberReducedMotion()
     val animatedProgress by animateFloatAsState(
@@ -107,8 +266,6 @@ fun BudgetProgressRing(
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 500),
         label = "budgetRing",
     )
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val activeColor = if (isOverBudget) distractionColor() else MaterialTheme.colorScheme.primary
 
     Box(
         modifier = modifier
@@ -142,13 +299,13 @@ fun BudgetProgressRing(
                 text = centerTitle,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (isOverBudget) distractionColor() else MaterialTheme.colorScheme.onSurface,
+                color = titleColor,
                 maxLines = 1,
             )
             Text(
                 text = centerSubtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor,
                 maxLines = 1,
             )
         }
@@ -209,9 +366,16 @@ fun HourlyUsageChart(
                     ) {
                         val barWidth = size.width
                         val totalH = size.height
+                        // Subtle midpoint guide line
+                        drawLine(
+                            color = uncColor.copy(alpha = 0.14f),
+                            start = Offset(0f, totalH * 0.5f),
+                            end = Offset(barWidth, totalH * 0.5f),
+                            strokeWidth = 1f,
+                        )
                         if (bucket.totalMs <= 0L) {
                             drawRoundRect(
-                                color = uncColor.copy(alpha = 0.18f),
+                                color = uncColor.copy(alpha = 0.2f),
                                 topLeft = Offset(0f, totalH - 3.dp.toPx()),
                                 size = Size(barWidth, 3.dp.toPx()),
                                 cornerRadius = CornerRadius(4f, 4f),
@@ -227,10 +391,11 @@ fun HourlyUsageChart(
                                 if (ms <= 0L) continue
                                 val h = ((ms.toFloat() / maxMs.toFloat()) * totalH).coerceAtLeast(3.dp.toPx())
                                 val topY = (bottomY - h).coerceAtLeast(0f)
-                                drawRect(
+                                drawRoundRect(
                                     color = color,
                                     topLeft = Offset(0f, topY),
-                                    size = Size(barWidth, (bottomY - topY).coerceAtLeast(1f)),
+                                    size = Size(barWidth, (bottomY - topY).coerceAtLeast(2f)),
+                                    cornerRadius = CornerRadius(6f, 6f),
                                 )
                                 bottomY = topY
                             }
@@ -299,14 +464,19 @@ fun StatusBannerCard(
     modifier: Modifier = Modifier,
 ) {
     val containerColor = when {
-        isWarning -> MaterialTheme.colorScheme.errorContainer
-        isPaused -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.primaryContainer
+        isWarning -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+        isPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
     }
     val contentColor = when {
         isWarning -> MaterialTheme.colorScheme.onErrorContainer
         isPaused -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val borderColor = when {
+        isWarning -> MaterialTheme.colorScheme.error.copy(alpha = 0.25f)
+        isPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
     }
     val icon = when {
         isWarning -> Icons.Outlined.WarningAmber
@@ -320,7 +490,8 @@ fun StatusBannerCard(
             containerColor = containerColor,
             contentColor = contentColor,
         ),
-        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(20.dp),
     ) {
         Row(
             modifier = Modifier
@@ -328,11 +499,19 @@ fun StatusBannerCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
+            Surface(
+                modifier = Modifier.size(36.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = contentColor.copy(alpha = 0.1f),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -347,7 +526,10 @@ fun StatusBannerCard(
             }
             if (actionLabel != null && onAction != null) {
                 Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(onClick = onAction) {
+                FilledTonalButton(
+                    onClick = onAction,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
                     Text(actionLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -454,15 +636,15 @@ fun BudgetEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Daily distraction budget") },
+        title = { Text("Daily distraction goal") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Set a daily limit from 1 to 1,440 minutes. Resets at local midnight. Timeback never blocks your apps.",
+                    text = "Set how many total minutes per day you want to stay under across apps marked as Distraction (resets at midnight; never blocks apps).",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(45, 60, 90, 120).forEach { preset ->
+                    listOf(30, 60, 90, 120).forEach { preset ->
                         OutlinedButton(
                             onClick = { textValue = preset.toString() },
                             modifier = Modifier.weight(1f),
@@ -478,13 +660,14 @@ fun BudgetEditDialog(
                             textValue = input
                         }
                     },
-                    label = { Text("Minutes per day (1–1440)") },
+                    label = { Text("Custom minutes per day") },
+                    placeholder = { Text("e.g. 60 (1 hour/day)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     isError = textValue.isNotEmpty() && !valid,
                     supportingText = {
                         if (textValue.isNotEmpty() && !valid) {
-                            Text("Enter a number between 1 and 1,440")
+                            Text("Enter between 1 and 1,440 minutes")
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -496,7 +679,7 @@ fun BudgetEditDialog(
                 onClick = { if (valid) onSave(parsed) },
                 enabled = valid,
             ) {
-                Text("Save budget")
+                Text("Save goal")
             }
         },
         dismissButton = {

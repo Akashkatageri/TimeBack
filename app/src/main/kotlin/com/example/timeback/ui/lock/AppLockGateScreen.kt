@@ -1,11 +1,11 @@
 package com.example.timeback.ui.lock
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,11 +50,13 @@ import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.timeback.domain.RollingQuotaResult
 import com.example.timeback.domain.SessionDurationOption
@@ -75,12 +77,12 @@ enum class GateLaunchMode {
 enum class GateUiStep {
     INTERVENTION_PROMPT,
     MINDFUL_WAIT,
-    PASSWORD_AND_BUDGET,
+    SENTENCE_AND_BUDGET,
     QUOTA_LOCKED,
 }
 
 /**
- * Blocks the standard copy/paste floating action bar inside manual long-password fields.
+ * Blocks the standard copy/paste floating action bar so challenge sentences cannot be copied or pasted.
  */
 object DisabledTextToolbar : TextToolbar {
     override val status: TextToolbarStatus = TextToolbarStatus.Hidden
@@ -97,7 +99,92 @@ object DisabledTextToolbar : TextToolbar {
 }
 
 @Composable
-fun ManualPasswordTextField(
+fun ChallengeSentenceBox(
+    sentence: String,
+    typedInput: String,
+    modifier: Modifier = Modifier,
+) {
+    val trimmedTyped = typedInput.trimStart()
+    val matchedLen = SocialLockPolicy.matchedPrefixLength(trimmedTyped, sentence)
+    val hasTypo = trimmedTyped.length > matchedLen
+    val mismatchEnd = trimmedTyped.length.coerceAtMost(sentence.length)
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val errorColor = MaterialTheme.colorScheme.error
+    val remainingColor = MaterialTheme.colorScheme.onSurface
+
+    val annotated = remember(sentence, matchedLen, hasTypo, mismatchEnd, primaryColor, errorColor, remainingColor) {
+        buildAnnotatedString {
+            if (matchedLen > 0) {
+                withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold)) {
+                    append(sentence.substring(0, matchedLen))
+                }
+            }
+            if (hasTypo && mismatchEnd > matchedLen) {
+                withStyle(SpanStyle(color = errorColor, fontWeight = FontWeight.Bold)) {
+                    append(sentence.substring(matchedLen, mismatchEnd))
+                }
+                if (mismatchEnd < sentence.length) {
+                    withStyle(SpanStyle(color = remainingColor.copy(alpha = 0.72f))) {
+                        append(sentence.substring(mismatchEnd))
+                    }
+                }
+            } else if (matchedLen < sentence.length) {
+                withStyle(SpanStyle(color = remainingColor.copy(alpha = 0.72f))) {
+                    append(sentence.substring(matchedLen))
+                }
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalTextToolbar provides DisabledTextToolbar) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                1.dp,
+                if (hasTypo) errorColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            shape = RoundedCornerShape(18.dp),
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Type this sentence exactly (no pasting):",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = annotated,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.testTag("challenge_sentence_text"),
+                )
+                val fraction = (matchedLen.toFloat() / sentence.length.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = if (hasTypo) errorColor else primaryColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+                Text(
+                    text = if (hasTypo) {
+                        "Check spelling at character ${matchedLen + 1} (${trimmedTyped.length}/${sentence.length})"
+                    } else {
+                        "${matchedLen}/${sentence.length} characters matched"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (hasTypo) errorColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ManualChallengeTextField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -105,36 +192,27 @@ fun ManualPasswordTextField(
     errorMessage: String? = null,
     onPasteAttempted: (String) -> Unit = {},
 ) {
-    var showChars by remember { mutableStateOf(false) }
-
     CompositionLocalProvider(LocalTextToolbar provides DisabledTextToolbar) {
         OutlinedTextField(
             value = value,
             onValueChange = { incoming ->
-                if (incoming.length - value.length > 3) {
-                    onPasteAttempted("Pasting is disabled. Type your long password manually.")
+                if (incoming.length - value.length > 2) {
+                    onPasteAttempted("Pasting is disabled. Type the sentence character by character.")
                 } else {
                     onValueChange(incoming)
                 }
             },
             label = { Text(label) },
             supportingText = {
-                val text = errorMessage
-                    ?: "Type manually (${value.length}/${SocialLockPolicy.MIN_PASSWORD_LENGTH}+ chars · no biometrics or paste)"
-                Text(text)
+                Text(errorMessage ?: "Pasting and predictive suggestions are disabled.")
             },
             isError = errorMessage != null,
-            singleLine = true,
-            visualTransformation = if (showChars) VisualTransformation.None else PasswordVisualTransformation(),
+            maxLines = 3,
+            visualTransformation = VisualTransformation.None,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Password,
                 autoCorrectEnabled = false,
             ),
-            trailingIcon = {
-                TextButton(onClick = { showChars = !showChars }) {
-                    Text(if (showChars) "Hide" else "Show")
-                }
-            },
             modifier = modifier.fillMaxWidth(),
         )
     }
@@ -149,11 +227,13 @@ fun AppLockGateScreen(
     chromeGuardEnabled: Boolean,
     launchMode: GateLaunchMode,
     quota: RollingQuotaResult,
-    onVerifyPassword: (String) -> Boolean,
     onOpenInChrome: () -> Unit,
     onLeaveToHome: () -> Unit,
     onConfirmUnlock: (requestedMinutes: Int) -> Unit,
     mindfulWaitSeconds: Int = SocialLockPolicy.MINDFUL_WAIT_SECONDS,
+    challengeSentence: String = remember(targetKey, launchMode) {
+        SocialLockPolicy.pickChallengeSentence()
+    },
     modifier: Modifier = Modifier,
 ) {
     val hasChromeFallback = !isFromChrome && SocialLockPolicy.chromeFallbackUrlFor(targetKey) != null
@@ -164,9 +244,9 @@ fun AppLockGateScreen(
 
     var step by remember(launchMode, quota.hasAtLeastOneMinuteLeft) { mutableStateOf(initialStep) }
     var waitRemaining by remember(step) { mutableIntStateOf(mindfulWaitSeconds.coerceAtLeast(0)) }
-    var passwordInput by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf<String?>(null) }
-    var passwordVerified by remember { mutableStateOf(false) }
+    var typedSentence by remember(challengeSentence) { mutableStateOf("") }
+    var sentenceError by remember { mutableStateOf<String?>(null) }
+    var sentenceVerified by remember { mutableStateOf(false) }
     var selectedDuration by remember { mutableStateOf<SessionDurationOption?>(null) }
 
     val availableDurations = remember(quota.remainingMs, quota.capMinutes) {
@@ -179,7 +259,7 @@ fun AppLockGateScreen(
                 delay(1_000L)
                 waitRemaining -= 1
             }
-            step = GateUiStep.PASSWORD_AND_BUDGET
+            step = GateUiStep.SENTENCE_AND_BUDGET
         }
     }
 
@@ -199,15 +279,19 @@ fun AppLockGateScreen(
     }
 
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
+        val compactForInput = step == GateUiStep.SENTENCE_AND_BUDGET && !sentenceVerified
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(
+                    horizontal = 24.dp,
+                    vertical = if (compactForInput) 16.dp else 28.dp,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = if (compactForInput) Arrangement.Top else Arrangement.Center,
         ) {
             val headerIcon = when (step) {
                 GateUiStep.MINDFUL_WAIT -> Icons.Outlined.HourglassBottom
@@ -217,17 +301,17 @@ fun AppLockGateScreen(
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(if (compactForInput) 52.dp else 64.dp),
             ) {
                 Icon(
                     imageVector = headerIcon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(if (compactForInput) 13.dp else 16.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(if (compactForInput) 12.dp else 18.dp))
 
             when (step) {
                 GateUiStep.INTERVENTION_PROMPT -> {
@@ -282,15 +366,15 @@ fun AppLockGateScreen(
                         TextButton(
                             onClick = {
                                 if (mindfulWaitSeconds <= 0) {
-                                    step = GateUiStep.PASSWORD_AND_BUDGET
+                                    step = GateUiStep.SENTENCE_AND_BUDGET
                                 } else {
                                     waitRemaining = mindfulWaitSeconds
                                     step = GateUiStep.MINDFUL_WAIT
                                 }
                             },
-                            modifier = Modifier.testTag("unlock_with_password_btn"),
+                            modifier = Modifier.testTag("unlock_with_sentence_btn"),
                         ) {
-                            Text("Unlock anyway (requires long password)")
+                            Text("Unlock anyway (type sentence)")
                         }
                     }
                 }
@@ -304,7 +388,7 @@ fun AppLockGateScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Pause before typing your password. Is this intentional, or can Chrome handle what you came to check?",
+                        text = "Pause before unlocking. Is this intentional, or can Chrome handle what you came to check?",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -334,7 +418,7 @@ fun AppLockGateScreen(
                     }
                 }
 
-                GateUiStep.PASSWORD_AND_BUDGET -> {
+                GateUiStep.SENTENCE_AND_BUDGET -> {
                     Text(
                         text = "Unlock $displayName",
                         style = MaterialTheme.typography.headlineSmall,
@@ -343,7 +427,7 @@ fun AppLockGateScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Long password required (biometrics and clipboard paste disabled).",
+                        text = "Type the reflection sentence manually (no biometrics or paste).",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -352,35 +436,41 @@ fun AppLockGateScreen(
                     QuotaStatusPill(usedMin = usedMin, capMinutes = quota.capMinutes, remainingMin = remainingMin)
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    if (!passwordVerified) {
-                        ManualPasswordTextField(
-                            value = passwordInput,
-                            onValueChange = {
-                                passwordInput = it
-                                passwordError = null
-                            },
-                            label = "Enter long password",
-                            errorMessage = passwordError,
-                            onPasteAttempted = { msg -> passwordError = msg },
-                            modifier = Modifier.testTag("gate_password_field"),
+                    if (!sentenceVerified) {
+                        ChallengeSentenceBox(
+                            sentence = challengeSentence,
+                            typedInput = typedSentence,
                         )
                         Spacer(modifier = Modifier.height(12.dp))
+                        ManualChallengeTextField(
+                            value = typedSentence,
+                            onValueChange = {
+                                typedSentence = it
+                                sentenceError = null
+                            },
+                            label = "Type sentence here",
+                            errorMessage = sentenceError,
+                            onPasteAttempted = { msg -> sentenceError = msg },
+                            modifier = Modifier.testTag("gate_sentence_field"),
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val exactMatch = SocialLockPolicy.matchesChallengeSentence(typedSentence, challengeSentence)
                         Button(
                             onClick = {
-                                if (onVerifyPassword(passwordInput)) {
-                                    passwordVerified = true
-                                    passwordInput = ""
-                                    passwordError = null
+                                if (exactMatch) {
+                                    sentenceVerified = true
+                                    typedSentence = ""
+                                    sentenceError = null
                                 } else {
-                                    passwordError = "Incorrect password. Try again manually."
+                                    sentenceError = "Sentence does not match yet. Check the highlighted letters."
                                 }
                             },
-                            enabled = passwordInput.isNotEmpty(),
+                            enabled = typedSentence.isNotEmpty(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("verify_gate_password_btn"),
+                                .testTag("verify_gate_sentence_btn"),
                         ) {
-                            Text("Verify password")
+                            Text("Continue")
                         }
                     } else {
                         Card(

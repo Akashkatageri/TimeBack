@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -54,7 +55,6 @@ data class TimebackUiState(
     val isLoading: Boolean = true,
     val showOnboarding: Boolean = true,
     val hasUsageAccess: Boolean = false,
-    val isDemo: Boolean = false,
     val trackingPaused: Boolean = false,
     val todayDate: LocalDate = LocalDate.now(),
     val todaySummary: PeriodSummary? = null,
@@ -95,7 +95,6 @@ data class TimebackUiState(
     val socialLockConfig: SocialLockConfig = SocialLockConfig(),
     val socialLockPermissions: SocialLockPermissionStatus = SocialLockPermissionStatus(),
     val socialLockStats: SocialLockStats = SocialLockStats(),
-    val socialPasswordResetRequestedAtMs: Long? = null,
 )
 
 class TimebackViewModel(application: Application) : AndroidViewModel(application) {
@@ -247,7 +246,7 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             .toList()
 
         val currentMonthSpec = RecapCalendarEngine.monthlyEditionSpec(YearMonth.from(today))
-        val inProgressPreview = if (snapshot.settings.consentGrantedAtMs != null || snapshot.isDemo) {
+        val inProgressPreview = if (snapshot.settings.consentGrantedAtMs != null) {
             RecapStoryGenerator.generate(
                 spec = currentMonthSpec,
                 visits = snapshot.visits,
@@ -260,13 +259,12 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             )
         } else null
 
-        val showOnboarding = !snapshot.settings.onboardingCompleted && !snapshot.settings.demoModeActive
+        val showOnboarding = !snapshot.settings.onboardingCompleted
 
         return TimebackUiState(
             isLoading = false,
             showOnboarding = showOnboarding,
             hasUsageAccess = snapshot.hasUsageAccess,
-            isDemo = snapshot.isDemo,
             trackingPaused = snapshot.settings.trackingPaused,
             todayDate = today,
             todaySummary = todaySummary,
@@ -307,7 +305,6 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             socialLockConfig = snapshot.settings.toSocialLockConfig(),
             socialLockPermissions = lockPerms,
             socialLockStats = snapshot.socialLockStats,
-            socialPasswordResetRequestedAtMs = snapshot.settings.socialPasswordResetRequestedAtMs,
         )
     }
 
@@ -319,14 +316,10 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             installedAppsFlow.value = repository.getInstalledUserApps()
             val hasAccess = repository.hasUsageAccess()
             val currentState = uiState.value
-            if (hasAccess && currentState.isDemo) {
-                repository.retryUsageAccessFromDemo()
-            } else {
-                if (hasAccess && !currentState.trackingPaused) {
-                    WorkScheduler.schedulePeriodicSync(getApplication())
-                }
-                repository.syncNow(manual = false)
+            if (hasAccess && !currentState.trackingPaused) {
+                WorkScheduler.schedulePeriodicSync(getApplication())
             }
+            repository.syncNow(manual = false)
         }
     }
 
@@ -356,9 +349,9 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun enterDemoMode() {
+    fun skipOnboardingWithoutUsageAccess() {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.enableDemoMode()
+            repository.markOnboardingComplete()
         }
     }
 
@@ -473,25 +466,11 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun deleteAllData(verifiedLockPassword: String? = null) {
+    fun deleteAllData(verifiedLockChallenge: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             otaUpdateManager.clearCachedUpdates()
-            if (repository.deleteAllData(verifiedLockPassword)) {
+            if (repository.deleteAllData(verifiedLockChallenge)) {
                 filters.value = FilterState(appsAnchorDate = LocalDate.now())
-            }
-        }
-    }
-
-    fun verifySocialLockPassword(candidate: String): Boolean {
-        return repository.verifySocialLockPassword(candidate)
-    }
-
-    fun saveSocialLockPassword(newPassword: String, enableLock: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveSocialLockPassword(newPassword)
-            if (enableLock) {
-                val cfg = uiState.value.socialLockConfig.copy(enabled = true, hasPassword = true)
-                repository.updateSocialLockConfig(cfg)
             }
         }
     }
@@ -502,15 +481,15 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun requestSocialPasswordReset() {
+    fun setPackageLocked(packageName: String, lock: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.requestSocialPasswordReset()
-        }
-    }
-
-    fun cancelSocialPasswordReset() {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.cancelSocialPasswordReset()
+            val current = repository.stateFlow.first().settings.toSocialLockConfig()
+            val updated = if (lock) {
+                current.lockedPackages + packageName
+            } else {
+                current.lockedPackages - packageName
+            }
+            repository.updateSocialLockConfig(current.copy(lockedPackages = updated))
         }
     }
 

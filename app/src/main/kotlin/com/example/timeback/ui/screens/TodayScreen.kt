@@ -1,12 +1,16 @@
 package com.example.timeback.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,11 +18,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.automirrored.outlined.TrendingDown
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material3.Button
@@ -32,9 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,13 +52,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.timeback.domain.AppLabel
 import com.example.timeback.domain.EffectiveVisit
 import com.example.timeback.domain.HomePeriod
 import com.example.timeback.domain.RangeFilter
+import com.example.timeback.domain.RecapStoryPayload
 import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.domain.UsageAggregator
 import com.example.timeback.ui.TimebackUiState
@@ -60,9 +70,18 @@ import com.example.timeback.ui.components.AppLabelBadge
 import com.example.timeback.ui.components.BudgetEditDialog
 import com.example.timeback.ui.components.BudgetProgressRing
 import com.example.timeback.ui.components.HourlyUsageChart
+import com.example.timeback.ui.components.IconBadge
+import com.example.timeback.ui.components.PillSegmentOptionRow
 import com.example.timeback.ui.components.StatusBannerCard
+import com.example.timeback.ui.components.TimebackCard
 import com.example.timeback.ui.components.formatShortTime
 import com.example.timeback.ui.components.formatTimeWithSeconds
+import com.example.timeback.ui.theme.DistractionCoralDark
+import com.example.timeback.ui.theme.HeroPineContainer
+import com.example.timeback.ui.theme.HeroPineMuted
+import com.example.timeback.ui.theme.HeroPineOnContainer
+import com.example.timeback.ui.theme.HeroPineRingActive
+import com.example.timeback.ui.theme.HeroPineTrack
 import com.example.timeback.ui.theme.distractionColor
 import com.example.timeback.update.OtaUpdateState
 import java.time.Instant
@@ -84,6 +103,8 @@ fun TodayScreen(
     onOverrideVisit: (visitId: String, label: AppLabel?) -> Unit,
     onInstallUpdate: (apkPath: String) -> Unit,
     onOpenAppLockSettings: () -> Unit,
+    onOpenRecapStory: (RecapStoryPayload, startInSummary: Boolean) -> Unit,
+    onOpenAllRecaps: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activeSummary = when (uiState.homePeriod) {
@@ -148,39 +169,42 @@ fun TodayScreen(
                         strokeWidth = 2.5.dp,
                     )
                 } else {
-                    IconButton(onClick = onRefreshNow) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh usage",
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                    ) {
+                        IconButton(onClick = onRefreshNow) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh usage",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
         }
 
         // Banners
-        if (uiState.isDemo) {
+        if (!uiState.hasUsageAccess) {
             item {
+                val wasPreviouslyGranted = uiState.lastSyncMs != null
                 StatusBannerCard(
-                    title = "Demo mode",
-                    message = "Showing sample history because Usage Access is not granted yet.",
-                    actionLabel = "Grant access",
+                    title = if (wasPreviouslyGranted) "Reconnect Usage Access" else "Connect Usage Access",
+                    message = if (wasPreviouslyGranted) {
+                        "Permission was revoked. Reconnect so Timeback can resume recording."
+                    } else {
+                        "Grant Usage Access so Timeback can record your daily screen time locally."
+                    },
+                    actionLabel = if (wasPreviouslyGranted) "Settings" else "Connect",
                     onAction = onOpenUsageAccessSettings,
-                )
-            }
-        } else if (!uiState.hasUsageAccess) {
-            item {
-                StatusBannerCard(
-                    title = "Reconnect Usage Access",
-                    message = "Permission was revoked. Reconnect so Timeback can resume recording.",
-                    actionLabel = "Settings",
-                    onAction = onOpenUsageAccessSettings,
-                    isWarning = true,
+                    isWarning = wasPreviouslyGranted,
                 )
             }
         }
 
-        if (uiState.trackingPaused && !uiState.isDemo) {
+        if (uiState.trackingPaused) {
             item {
                 StatusBannerCard(
                     title = "Tracking paused",
@@ -204,22 +228,22 @@ fun TodayScreen(
             }
         }
 
-        if (uiState.socialLockConfig.enabled && !uiState.socialLockPermissions.allRequiredGranted) {
+        if (!uiState.socialLockPermissions.allRequiredGranted) {
             item {
                 StatusBannerCard(
-                    title = "Social App Lock paused",
-                    message = "Accessibility or Overlay permission was revoked or turned off. Reconnect to keep locking social apps.",
-                    actionLabel = "Fix lock",
+                    title = "Finish App Lock setup",
+                    message = "App Lock is mandatory — grant Accessibility & Overlay to block social apps.",
+                    actionLabel = "Setup lock",
                     onAction = onOpenAppLockSettings,
                     isWarning = true,
                 )
             }
-        } else if (uiState.socialLockConfig.enabled) {
+        } else {
             item {
                 val remMin = TimeFormatting.roundMsToMinutes(uiState.socialLockStats.remainingThisHourMs)
                 StatusBannerCard(
-                    title = "Social App Lock active",
-                    message = "${remMin}m / ${uiState.socialLockConfig.hourlyCapMinutes}m left this rolling hour · ${uiState.socialLockStats.interceptedTodayCount} opens stopped today",
+                    title = "Social App Lock enforced",
+                    message = "${remMin}m / ${uiState.socialLockConfig.hourlyCapMinutes}m left this hour · ${uiState.socialLockStats.interceptedTodayCount} stops today",
                     actionLabel = "App Lock",
                     onAction = onOpenAppLockSettings,
                 )
@@ -243,26 +267,15 @@ fun TodayScreen(
             }
         }
 
-        // Day / Week / Month toggle
+        // Day / Week / Month pill switcher
         item {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val options = listOf(
-                    Triple(HomePeriod.TODAY, "Today", "home_period_today"),
-                    Triple(HomePeriod.WEEK, "This Week", "home_period_week"),
-                    Triple(HomePeriod.MONTH, "This Month", "home_period_month"),
-                )
-                options.forEachIndexed { index, (period, label, tag) ->
-                    SegmentedButton(
-                        selected = uiState.homePeriod == period,
-                        onClick = { onSelectHomePeriod(period) },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                        icon = {},
-                        modifier = Modifier.testTag(tag),
-                    ) {
-                        Text(label, maxLines = 1)
-                    }
-                }
-            }
+            val periodOptions = listOf(HomePeriod.TODAY, HomePeriod.WEEK, HomePeriod.MONTH)
+            PillSegmentOptionRow(
+                labels = listOf("Today", "This Week", "This Month"),
+                selectedIndex = periodOptions.indexOf(uiState.homePeriod).coerceAtLeast(0),
+                onSelect = { idx -> onSelectHomePeriod(periodOptions[idx]) },
+                testTags = listOf("home_period_today", "home_period_week", "home_period_month"),
+            )
         }
 
         if (activeSummary != null) {
@@ -297,29 +310,32 @@ fun TodayScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
                             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         ),
-                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(22.dp),
                     ) {
                         Row(
                             modifier = Modifier.padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                imageVector = if (regained.deltaMinutesPerDay >= 0L) {
+                            IconBadge(
+                                icon = if (regained.deltaMinutesPerDay >= 0L) {
                                     Icons.AutoMirrored.Outlined.TrendingDown
                                 } else {
                                     Icons.AutoMirrored.Outlined.TrendingUp
                                 },
-                                contentDescription = null,
-                                modifier = Modifier.size(28.dp),
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                size = 44.dp,
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Time regained",
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = "TIME REGAINED",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
                                 )
                                 Text(
                                     text = regained.headline,
@@ -339,18 +355,22 @@ fun TodayScreen(
             // Total app time + Unclassified time (always shown separately)
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     MetricStatCard(
                         label = "Total app time",
                         value = TimeFormatting.formatDurationFromMs(activeSummary.totalMs),
                         subtitle = if (uiState.homePeriod == HomePeriod.TODAY) {
-                            "Each second counted once"
+                            "Counted once/sec"
                         } else {
-                            "${activeSummary.trackedDaysCount} of ${activeSummary.totalDaysInPeriod} days tracked"
+                            "${activeSummary.trackedDaysCount} of ${activeSummary.totalDaysInPeriod} days"
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onOpenAppsTab,
                     )
                     MetricStatCard(
@@ -361,7 +381,9 @@ fun TodayScreen(
                         } else {
                             "All visits labeled"
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
                         onClick = onOpenAppsTab,
                     )
                 }
@@ -369,13 +391,7 @@ fun TodayScreen(
 
             // Hourly Chart
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    ),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
+                TimebackCard {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = when (uiState.homePeriod) {
@@ -386,7 +402,7 @@ fun TodayScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         HourlyUsageChart(
                             buckets = activeSummary.hourlyBuckets,
                             selectedHour = inspectedHour,
@@ -398,13 +414,7 @@ fun TodayScreen(
 
             // Top Three Distractions
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    ),
-                    shape = RoundedCornerShape(20.dp),
-                ) {
+                TimebackCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -438,23 +448,27 @@ fun TodayScreen(
                             )
                         } else {
                             activeSummary.topDistractions.forEachIndexed { idx, app ->
+                                if (idx > 0) {
+                                    androidx.compose.material3.HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                }
                                 val sharePct = if (activeSummary.distractionMs > 0L) {
                                     ((app.distractionMs * 100.0) / activeSummary.distractionMs).toInt()
                                 } else 0
-                                Surface(
+                                val shareFraction = if (activeSummary.distractionMs > 0L) {
+                                    (app.distractionMs.toFloat() / activeSummary.distractionMs.toFloat()).coerceIn(0.05f, 1f)
+                                } else 0f
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenAppDetail(app.packageName) },
-                                    color = MaterialTheme.colorScheme.surface,
-                                    shape = RoundedCornerShape(12.dp),
+                                        .clickable { onOpenAppDetail(app.packageName) }
+                                        .padding(vertical = 4.dp),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = "${idx + 1}",
+                                            text = "${idx + 1}.",
                                             style = MaterialTheme.typography.titleMedium,
                                             color = distractionColor(),
                                             fontWeight = FontWeight.Bold,
@@ -464,22 +478,39 @@ fun TodayScreen(
                                             Text(
                                                 text = app.displayName,
                                                 style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                             Text(
-                                                text = "${app.visitCount} visits · $sharePct% of distractions",
-                                                style = MaterialTheme.typography.bodyMedium,
+                                                text = "${app.visitCount} ${if (app.visitCount == 1) "visit" else "visits"} · $sharePct%",
+                                                style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                         Text(
                                             text = TimeFormatting.formatDurationFromMs(app.distractionMs),
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Bold,
                                         )
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                             contentDescription = "Open ${app.displayName} details",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(shareFraction)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(distractionColor().copy(alpha = 0.85f)),
                                         )
                                     }
                                 }
@@ -488,6 +519,18 @@ fun TodayScreen(
                     }
                 }
             }
+        }
+
+        // Monthly & Annual Recaps section at bottom of Home tab
+        item {
+            HomeRecapsSectionCard(
+                inProgressPreview = uiState.inProgressMonthlyPreview,
+                savedRecaps = uiState.savedRecaps,
+                hasUsageAccess = uiState.hasUsageAccess,
+                onOpenStory = onOpenRecapStory,
+                onOpenAllRecaps = onOpenAllRecaps,
+                onConnectUsageAccess = onOpenUsageAccessSettings,
+            )
         }
     }
 
@@ -650,12 +693,10 @@ private fun HeroDistractionCard(
         else -> 0f
     }
 
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        ),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = HeroPineContainer,
     ) {
         Row(
             modifier = Modifier
@@ -669,9 +710,16 @@ private fun HeroDistractionCard(
             ) {
                 if (!hasClassifiedApps) {
                     Text(
+                        text = "Time on distractions",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = HeroPineMuted,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
                         text = "Choose distractions",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
+                        color = HeroPineOnContainer,
                     )
                     Text(
                         text = if (totalMs > 0L) {
@@ -680,11 +728,26 @@ private fun HeroDistractionCard(
                             "Mark which apps count as distractions instead of assuming zero wasted minutes."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = HeroPineMuted,
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(onClick = onChooseDistractions) {
-                        Text("Choose distractions")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        onClick = onChooseDistractions,
+                        shape = RoundedCornerShape(14.dp),
+                        color = HeroPineOnContainer,
+                        contentColor = HeroPineContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Choose distractions",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 } else {
                     Text(
@@ -694,41 +757,52 @@ private fun HeroDistractionCard(
                             HomePeriod.MONTH -> "Monthly distraction time"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = HeroPineMuted,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = TimeFormatting.formatDurationFromMs(distractionMs),
                         style = MaterialTheme.typography.displaySmall,
-                        color = if (isOver) distractionColor() else MaterialTheme.colorScheme.onSurface,
+                        color = if (isOver) DistractionCoralDark else HeroPineOnContainer,
                     )
                     Text(
                         text = "$distractionSharePercent% of total app time",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = HeroPineMuted,
                     )
                     if (isToday) {
                         if (budgetMinutes != null) {
                             val delta = budgetMinutes - distractionMin
                             val stateText = if (delta >= 0L) {
-                                "$delta min left of $budgetMinutes min budget"
+                                "$delta min left of $budgetMinutes min daily goal"
                             } else {
-                                "${abs(delta)} min over $budgetMinutes min budget"
+                                "${abs(delta)} min over $budgetMinutes min daily goal"
                             }
                             Text(
                                 text = stateText,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (delta >= 0L) MaterialTheme.colorScheme.primary else distractionColor(),
+                                color = if (delta >= 0L) HeroPineRingActive else DistractionCoralDark,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             TextButton(
                                 onClick = onEditBudget,
                                 contentPadding = PaddingValues(0.dp),
                             ) {
-                                Text("Adjust budget")
+                                Text("Adjust goal", color = HeroPineOnContainer)
                             }
                         } else {
-                            FilledTonalButton(onClick = onEditBudget) {
-                                Text("Set daily budget")
+                            Surface(
+                                onClick = onEditBudget,
+                                shape = RoundedCornerShape(14.dp),
+                                color = HeroPineOnContainer,
+                                contentColor = HeroPineContainer,
+                            ) {
+                                Text(
+                                    text = "Set daily goal",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                )
                             }
                         }
                     } else if (trackedDays > 0) {
@@ -737,14 +811,14 @@ private fun HeroDistractionCard(
                         Text(
                             text = "Avg $avgMin min/day across $trackedDays $daysLabel",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = HeroPineRingActive,
                             fontWeight = FontWeight.Medium,
                         )
                     } else {
                         Text(
                             text = "No tracked days in this period yet",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = HeroPineMuted,
                         )
                     }
                 }
@@ -768,6 +842,10 @@ private fun HeroDistractionCard(
                     isOverBudget = isOver,
                     centerTitle = ringTitle,
                     centerSubtitle = ringSub,
+                    trackColor = HeroPineTrack,
+                    activeColor = if (isOver) DistractionCoralDark else HeroPineRingActive,
+                    titleColor = HeroPineOnContainer,
+                    subtitleColor = HeroPineMuted,
                 )
             }
         }
@@ -782,14 +860,10 @@ private fun MetricStatCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        ),
-        shape = RoundedCornerShape(18.dp),
+    TimebackCard(
+        modifier = modifier,
+        cornerRadius = 18.dp,
+        onClick = onClick,
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
@@ -806,9 +880,141 @@ private fun MetricStatCard(
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeRecapsSectionCard(
+    inProgressPreview: RecapStoryPayload?,
+    savedRecaps: List<RecapStoryPayload>,
+    hasUsageAccess: Boolean,
+    onOpenStory: (RecapStoryPayload, startInSummary: Boolean) -> Unit,
+    onOpenAllRecaps: () -> Unit,
+    onConnectUsageAccess: () -> Unit,
+) {
+    val featuredRecap = inProgressPreview ?: savedRecaps.firstOrNull()
+    val hasAnyArchive = savedRecaps.isNotEmpty() || inProgressPreview != null
+
+    TimebackCard {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Monthly & annual recaps",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = if (savedRecaps.isEmpty()) {
+                            "5-card stories published monthly & December"
+                        } else {
+                            "${savedRecaps.size} saved ${if (savedRecaps.size == 1) "edition" else "editions"} archived"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (hasAnyArchive) {
+                    TextButton(onClick = onOpenAllRecaps) {
+                        Text("All recaps")
+                    }
+                }
+            }
+
+            if (featuredRecap != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = if (featuredRecap == inProgressPreview) {
+                                "IN PROGRESS · ${featuredRecap.periodLabel.uppercase()}"
+                            } else {
+                                "LATEST EDITION · ${featuredRecap.periodLabel.uppercase()}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = featuredRecap.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (featuredRecap.hasData) {
+                                buildString {
+                                    append(TimeFormatting.formatHoursDecimalOrWhole(featuredRecap.totalMs))
+                                    append(" total")
+                                    if (featuredRecap.hasClassifications) {
+                                        append(" · ")
+                                        append(TimeFormatting.formatHoursDecimalOrWhole(featuredRecap.distractionMs))
+                                        append(" distractions")
+                                    }
+                                }
+                            } else {
+                                featuredRecap.coverageLabel
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (featuredRecap.hasData) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = { onOpenStory(featuredRecap, false) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Play story")
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenStory(featuredRecap, true) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Summary")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = if (hasUsageAccess) {
+                        "Your first monthly recap preview will appear after initial sync completes."
+                    } else {
+                        "Connect Usage Access to unlock monthly previews and archived year-in-review stories."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!hasUsageAccess) {
+                    OutlinedButton(onClick = onConnectUsageAccess) {
+                        Text("Connect Usage Access")
+                    }
+                }
+            }
         }
     }
 }

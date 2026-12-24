@@ -58,7 +58,7 @@ class WideDistractionsWidget : GlanceAppWidget() {
             }
             val hasAccessNow = AndroidUsageSource(context).hasUsageAccess()
             val effectivePermissionLost = base.permissionLost ||
-                (base.hasConsent && !base.demoModeActive && !hasAccessNow)
+                (base.hasConsent && !hasAccessNow)
 
             GlanceTheme {
                 WideDistractionsContent(
@@ -85,11 +85,7 @@ private fun WideDistractionsContent(
         actionStartActivity(WidgetRenderHelper.openTodayIntent(context))
     }
 
-    val syncText = when {
-        snapshot.demoModeActive && snapshot.lastSyncMs == null -> "Demo sample"
-        snapshot.demoModeActive -> "Demo · ${WidgetRenderHelper.formatCompactTime(snapshot.lastSyncMs)}"
-        else -> WidgetRenderHelper.formatLastSync(snapshot.lastSyncMs)
-    }
+    val syncText = WidgetRenderHelper.formatLastSync(snapshot.lastSyncMs)
 
     Column(
         modifier = GlanceModifier
@@ -105,10 +101,10 @@ private fun WideDistractionsContent(
         ) {
             Column(modifier = GlanceModifier.defaultWeight()) {
                 Text(
-                    text = when {
-                        snapshot.permissionLost -> "Reconnect Usage Access"
-                        snapshot.demoModeActive -> "Top distractions"
-                        else -> "Top distractions"
+                    text = if (snapshot.permissionLost) {
+                        "Reconnect Usage Access"
+                    } else {
+                        "Top distractions"
                     },
                     style = TextStyle(
                         color = if (snapshot.permissionLost) {

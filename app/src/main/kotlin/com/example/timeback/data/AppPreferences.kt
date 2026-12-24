@@ -14,7 +14,6 @@ import kotlinx.serialization.json.Json
 data class TimebackSettings(
     val consentGrantedAtMs: Long? = null,
     val onboardingCompleted: Boolean = false,
-    val demoModeActive: Boolean = false,
     val dailyBudgetMinutes: Int? = null,
     val budgetAlertEnabled: Boolean = false,
     val lastBudgetAlertDate: String? = null,
@@ -32,18 +31,15 @@ data class TimebackSettings(
     val otaLastCheckedMs: Long? = null,
     val otaDownloadedVersion: String? = null,
     val otaDownloadedApkPath: String? = null,
-    val socialLockEnabled: Boolean = false,
-    val socialPasswordHash: String? = null,
+    val socialLockEnabled: Boolean = true,
     val socialHourlyCapMinutes: Int = 10,
     val socialLockedPackages: Set<String> = SocialLockPolicy.DEFAULT_LOCKED_PACKAGES,
     val youtubeLockMode: YouTubeLockMode = YouTubeLockMode.SHORTS_ONLY,
     val chromeSocialGuardEnabled: Boolean = true,
-    val socialPasswordResetRequestedAtMs: Long? = null,
     val activeSessionLease: ActiveSessionLease? = null,
 ) {
     fun toSocialLockConfig(): SocialLockConfig = SocialLockConfig(
         enabled = socialLockEnabled,
-        hasPassword = !socialPasswordHash.isNullOrBlank(),
         hourlyCapMinutes = socialHourlyCapMinutes,
         lockedPackages = socialLockedPackages,
         youtubeLockMode = youtubeLockMode,
@@ -70,9 +66,6 @@ class AppPreferences(context: Context) {
         val lastWall = if (prefs.contains(KEY_LAST_WALL_MS)) prefs.getLong(KEY_LAST_WALL_MS, 0L) else null
         val lastElapsed = if (prefs.contains(KEY_LAST_ELAPSED_MS)) prefs.getLong(KEY_LAST_ELAPSED_MS, 0L) else null
         val otaChecked = if (prefs.contains(KEY_OTA_LAST_CHECKED_MS)) prefs.getLong(KEY_OTA_LAST_CHECKED_MS, 0L) else null
-        val resetRequestedAt = if (prefs.contains(KEY_SOCIAL_RESET_REQUEST_MS)) {
-            prefs.getLong(KEY_SOCIAL_RESET_REQUEST_MS, 0L)
-        } else null
         val storedPackages = if (prefs.contains(KEY_SOCIAL_LOCKED_PACKAGES)) {
             SocialLockPolicy.filterAllowedCustomPackages(
                 prefs.getStringSet(KEY_SOCIAL_LOCKED_PACKAGES, emptySet()).orEmpty()
@@ -90,7 +83,6 @@ class AppPreferences(context: Context) {
         return TimebackSettings(
             consentGrantedAtMs = consent,
             onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
-            demoModeActive = prefs.getBoolean(KEY_DEMO_MODE, false),
             dailyBudgetMinutes = budget?.takeIf { it in 1..1440 },
             budgetAlertEnabled = prefs.getBoolean(KEY_BUDGET_ALERT_ENABLED, false),
             lastBudgetAlertDate = prefs.getString(KEY_LAST_BUDGET_ALERT_DATE, null),
@@ -108,13 +100,11 @@ class AppPreferences(context: Context) {
             otaLastCheckedMs = otaChecked,
             otaDownloadedVersion = prefs.getString(KEY_OTA_DOWNLOADED_VERSION, null),
             otaDownloadedApkPath = prefs.getString(KEY_OTA_DOWNLOADED_APK_PATH, null),
-            socialLockEnabled = prefs.getBoolean(KEY_SOCIAL_LOCK_ENABLED, false),
-            socialPasswordHash = prefs.getString(KEY_SOCIAL_PASSWORD_HASH, null),
+            socialLockEnabled = true,
             socialHourlyCapMinutes = prefs.getInt(KEY_SOCIAL_HOURLY_CAP_MIN, 10).let { if (it <= 5) 5 else 10 },
             socialLockedPackages = storedPackages,
             youtubeLockMode = ytMode,
             chromeSocialGuardEnabled = prefs.getBoolean(KEY_SOCIAL_CHROME_GUARD_ENABLED, true),
-            socialPasswordResetRequestedAtMs = resetRequestedAt,
             activeSessionLease = activeLease,
         )
     }
@@ -143,7 +133,6 @@ class AppPreferences(context: Context) {
         private const val PREFS_NAME = "timeback_prefs"
         const val KEY_CONSENT_AT_MS = "consent_at_ms"
         const val KEY_ONBOARDING_DONE = "onboarding_done"
-        const val KEY_DEMO_MODE = "demo_mode"
         const val KEY_BUDGET_MIN = "budget_min"
         const val KEY_BUDGET_ALERT_ENABLED = "budget_alert_enabled"
         const val KEY_LAST_BUDGET_ALERT_DATE = "last_budget_alert_date"
@@ -164,12 +153,10 @@ class AppPreferences(context: Context) {
         const val DEFAULT_OTA_REPO = "Akashkatageri/TimeBack"
 
         const val KEY_SOCIAL_LOCK_ENABLED = "social_lock_enabled"
-        const val KEY_SOCIAL_PASSWORD_HASH = "social_password_hash"
         const val KEY_SOCIAL_HOURLY_CAP_MIN = "social_hourly_cap_min"
         const val KEY_SOCIAL_LOCKED_PACKAGES = "social_locked_packages"
         const val KEY_SOCIAL_YT_MODE = "social_yt_mode"
         const val KEY_SOCIAL_CHROME_GUARD_ENABLED = "social_chrome_guard_enabled"
-        const val KEY_SOCIAL_RESET_REQUEST_MS = "social_reset_request_ms"
         const val KEY_SOCIAL_ACTIVE_LEASE_JSON = "social_active_lease_json"
 
         @Volatile
