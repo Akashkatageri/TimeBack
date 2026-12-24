@@ -76,9 +76,8 @@ import com.example.timeback.ui.theme.calmAmberColor
 fun AppLockSettingsScreen(
     uiState: TimebackUiState,
     onBack: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
-    onOpenAppInfoSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onUpdateLockConfig: (SocialLockConfig) -> Unit,
     modifier: Modifier = Modifier,
@@ -243,22 +242,22 @@ fun AppLockSettingsScreen(
                 }
             }
 
-            // Permissions & OEM setup guidance
+            // Permissions & battery setup
             item {
                 val needsPermissions = !perms.allRequiredGranted
                 LockSectionCard(
-                    title = if (!perms.accessibilityEnabled) "One step before you can lock" else "Permissions",
-                    subtitle = if (!perms.accessibilityEnabled) {
-                        "Accessibility Guard lets Timeback notice when a social app opens and close it."
+                    title = if (needsPermissions) "Two steps before you can lock" else "Permissions",
+                    subtitle = if (needsPermissions) {
+                        "Usage Access + Display over other apps spot locked social apps and close them locally."
                     } else null,
                     borderColor = if (needsPermissions) calmAmberColor() else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                 ) {
                     PermissionRow(
-                        title = "Accessibility Guard",
-                        subtitle = if (perms.accessibilityEnabled) "Connected" else "Detects launches & auto-closes",
-                        granted = perms.accessibilityEnabled,
-                        buttonLabel = if (perms.accessibilityEnabled) "Settings" else "Connect",
-                        onClick = onOpenAccessibilitySettings,
+                        title = "Usage Access",
+                        subtitle = if (perms.usageAccessEnabled) "Connected" else "Detects when a locked app opens",
+                        granted = perms.usageAccessEnabled,
+                        buttonLabel = if (perms.usageAccessEnabled) "Settings" else "Connect",
+                        onClick = onOpenUsageAccessSettings,
                     )
 
                     HorizontalDivider(
@@ -268,32 +267,11 @@ fun AppLockSettingsScreen(
 
                     PermissionRow(
                         title = "Display over other apps",
-                        subtitle = if (perms.overlayEnabled) "Granted" else "Shows the lock screen immediately",
+                        subtitle = if (perms.overlayEnabled) "Granted" else "Shows the lock screen & auto-closes",
                         granted = perms.overlayEnabled,
                         buttonLabel = if (perms.overlayEnabled) "Settings" else "Grant",
                         onClick = onOpenOverlaySettings,
                     )
-
-                    if (!perms.accessibilityEnabled) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Toggle grayed out? App Info → ⋮ → Allow restricted settings.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(
-                                onClick = onOpenAppInfoSettings,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) {
-                                Text("Open App Info")
-                            }
-                        }
-                    }
 
                     HorizontalDivider(
                         modifier = Modifier.padding(vertical = 8.dp),
@@ -319,7 +297,7 @@ fun AppLockSettingsScreen(
                 }
             }
 
-            // Shared Hourly Budget + YouTube + Experimental Chrome Guard
+            // Shared Hourly Budget + YouTube
             item {
                 LockSectionCard(
                     title = "Apps and limits",
@@ -339,42 +317,16 @@ fun AppLockSettingsScreen(
                     Text("YouTube", style = MaterialTheme.typography.labelLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     val ytModes = listOf(
-                        YouTubeLockMode.SHORTS_ONLY,
                         YouTubeLockMode.FULL_APP,
                         YouTubeLockMode.OFF,
                     )
+                    val selectedYtIdx = if (config.youtubeLockMode == YouTubeLockMode.OFF) 1 else 0
                     PillSegmentOptionRow(
-                        labels = listOf("Shorts", "Full app", "Off"),
-                        selectedIndex = ytModes.indexOf(config.youtubeLockMode).coerceAtLeast(0),
+                        labels = listOf("Full app", "Off"),
+                        selectedIndex = selectedYtIdx,
                         onSelect = { idx -> applyConfigChange(config.copy(youtubeLockMode = ytModes[idx])) },
                         testTags = ytModes.map { "yt_mode_${it.name}" },
                     )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Chrome Social Guard", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "Experimental · caps social sites & Shorts in Chrome",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Switch(
-                            checked = config.chromeSocialGuardEnabled,
-                            onCheckedChange = { enable ->
-                                applyConfigChange(config.copy(chromeSocialGuardEnabled = enable))
-                            },
-                            modifier = Modifier.testTag("chrome_guard_switch"),
-                        )
-                    }
                 }
             }
 

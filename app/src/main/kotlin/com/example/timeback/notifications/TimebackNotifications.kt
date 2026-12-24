@@ -1,6 +1,7 @@
 package com.example.timeback.notifications
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,9 +21,11 @@ object TimebackNotifications {
     const val CHANNEL_BUDGET = "timeback_budget_alerts"
     const val CHANNEL_RECAPS = "timeback_recap_reminders"
     const val CHANNEL_LOCK_SESSION = "timeback_lock_sessions"
+    const val CHANNEL_LOCK_MONITOR = "timeback_lock_monitor"
     const val BUDGET_NOTIFICATION_ID = 9001
     const val LOCK_SESSION_NOTIFICATION_ID = 9003
     const val LOCK_WARNING_NOTIFICATION_ID = 9004
+    const val LOCK_MONITOR_NOTIFICATION_ID = 9005
 
     const val EXTRA_NAV_TARGET = "timeback_nav_target"
     const val EXTRA_EDITION_KEY = "timeback_edition_key"
@@ -56,9 +59,18 @@ object TimebackNotifications {
         ).apply {
             description = "Shows remaining unlocked social media session countdown."
         }
+        val lockMonitorChannel = NotificationChannel(
+            CHANNEL_LOCK_MONITOR,
+            "App Lock monitor",
+            NotificationManager.IMPORTANCE_MIN,
+        ).apply {
+            description = "Lightweight background monitor for enforcing social media app limits."
+            setShowBadge(false)
+        }
         manager.createNotificationChannel(budgetChannel)
         manager.createNotificationChannel(recapChannel)
         manager.createNotificationChannel(lockSessionChannel)
+        manager.createNotificationChannel(lockMonitorChannel)
         manager.deleteNotificationChannel("timeback_ota_updates")
     }
 
@@ -160,6 +172,28 @@ object TimebackNotifications {
             .setOnlyAlertOnce(!oneMinuteWarning)
             .build()
         NotificationManagerCompat.from(context).notify(LOCK_SESSION_NOTIFICATION_ID, notification)
+    }
+
+    fun buildAppLockMonitorNotification(context: Context): Notification {
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            LOCK_MONITOR_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_LOCK_MONITOR)
+            .setSmallIcon(R.drawable.ic_timeback_notification)
+            .setContentTitle("Timeback App Lock active")
+            .setContentText("Monitoring locked social apps locally.")
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .build()
     }
 
     fun cancelSocialLockTimerNotification(context: Context) {

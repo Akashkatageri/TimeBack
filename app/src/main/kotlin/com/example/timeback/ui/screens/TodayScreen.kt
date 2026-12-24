@@ -218,7 +218,7 @@ fun TodayScreen(
             item {
                 StatusBannerCard(
                     title = "Finish App Lock setup",
-                    message = "App Lock is mandatory — grant Accessibility & Overlay to block social apps.",
+                    message = "App Lock is mandatory — grant Usage Access & Overlay to block social apps.",
                     actionLabel = "Setup lock",
                     onAction = onOpenAppLockSettings,
                     isWarning = true,

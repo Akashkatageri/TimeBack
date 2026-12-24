@@ -6,13 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.view.accessibility.AccessibilityNodeInfo
 import com.example.timeback.data.AndroidUsageSource
 import com.example.timeback.data.AppPreferences
 import com.example.timeback.data.TimebackRepository
 import com.example.timeback.data.db.TimebackDatabase
 import com.example.timeback.domain.ActiveSessionLease
-import com.example.timeback.domain.ChromeSocialGuardMatcher
 import com.example.timeback.domain.LockEventType
 import com.example.timeback.domain.RollingQuotaResult
 import com.example.timeback.domain.SocialLockEngine
@@ -58,13 +56,13 @@ class SocialLockController private constructor(context: Context) {
     private var lastInterceptAtMs: Long = 0L
 
     @Volatile
-    var onShowOverlayShield: ((appName: String, message: String, targetKey: String, isYouTubeShortsOnly: Boolean) -> Unit)? = null
+    var onShowOverlayShield: ((appName: String, message: String, targetKey: String) -> Unit)? = null
 
     @Volatile
     var onHideOverlayShield: (() -> Unit)? = null
 
     @Volatile
-    var onEjectForeground: ((goBackInsteadOfHome: Boolean) -> Unit)? = null
+    var onEjectForeground: (() -> Unit)? = null
 
     private val ignoredSystemPackages = setOf(
         "com.android.systemui",
@@ -73,6 +71,8 @@ class SocialLockController private constructor(context: Context) {
         "com.samsung.android.honeyboard",
         "com.touchtype.swiftkey",
     )
+
+    fun isIgnoredSystemPackage(packageName: String): Boolean = packageName in ignoredSystemPackages
 
     fun reconcileOnStartupOrResume() {
         scope.launch {
@@ -83,12 +83,9 @@ class SocialLockController private constructor(context: Context) {
     }
 
     /**
-     * Evaluates the current foreground window/state from [TimebackAppLockAccessibilityService].
+     * Evaluates a newly resumed foreground package observed by [AppLockMonitorService].
      */
-    fun onForegroundWindowObserved(
-        packageName: String,
-        rootNode: AccessibilityNodeInfo?,
-    ) {
+    fun onForegroundPackageObserved(packageName: String) {
         if (packageName.isBlank()) return
         if (packageName == SocialLockPolicy.SELF_PACKAGE_NAME) {
             onHideOverlayShield?.invoke()
@@ -103,62 +100,24 @@ class SocialLockController private constructor(context: Context) {
             return
         }
 
-        val chromeMatch = if (config.chromeSocialGuardEnabled && SocialLockPolicy.isChromePackage(packageName)) {
-            ChromeSocialGuardMonitor.detectRestrictedChromeTarget(rootNode, packageName)
-        } else null
-
-        val isYt = SocialLockPolicy.isYouTubePackage(packageName)
-        val isYtShorts = if (isYt && config.youtubeLockMode == YouTubeLockMode.SHORTS_ONLY) {
-            detectYouTubeShortsNode(rootNode)
-        } else false
-
         scope.launch {
-            handleEvaluatedForeground(
-                packageName = packageName,
-                isYouTube = isYt,
-                isYouTubeShortsVisible = isYtShorts,
-                chromeMatch = chromeMatch,
-            )
+            handleEvaluatedForeground(packageName = packageName)
         }
     }
 
-    private suspend fun handleEvaluatedForeground(
-        packageName: String,
-        isYouTube: Boolean,
-        isYouTubeShortsVisible: Boolean,
-        chromeMatch: ChromeSocialGuardMatcher.MatchResult?,
-    ) {
+    private suspend fun handleEvaluatedForeground(packageName: String) {
         val nowMs = System.currentTimeMillis()
         val settings = preferences.current()
         val config = settings.toSocialLockConfig()
 
-        // Identify whether the active surface is restricted
+        // Identify whether the active app is restricted
         val target: EvaluatedTarget? = when {
             SocialLockPolicy.isPermanentlyExcluded(packageName) -> null
-            isYouTube -> when (config.youtubeLockMode) {
-                YouTubeLockMode.OFF -> null
-                YouTubeLockMode.SHORTS_ONLY -> if (isYouTubeShortsVisible) {
+            SocialLockPolicy.isYouTubePackage(packageName) -> {
+                if (config.youtubeLockMode != YouTubeLockMode.OFF) {
                     EvaluatedTarget(
                         targetKey = packageName,
-                        displayName = "YouTube Shorts",
-                        isYouTubeShortsOnly = true,
-                        isFromChrome = false,
-                    )
-                } else null
-                YouTubeLockMode.FULL_APP -> EvaluatedTarget(
-                    targetKey = packageName,
-                    displayName = "YouTube",
-                    isYouTubeShortsOnly = false,
-                    isFromChrome = false,
-                )
-            }
-            SocialLockPolicy.isChromePackage(packageName) -> {
-                if (config.chromeSocialGuardEnabled && chromeMatch != null) {
-                    EvaluatedTarget(
-                        targetKey = chromeMatch.virtualPackageKey,
-                        displayName = chromeMatch.displayName,
-                        isYouTubeShortsOnly = false,
-                        isFromChrome = true,
+                        displayName = "YouTube",
                     )
                 } else null
             }
@@ -168,8 +127,6 @@ class SocialLockController private constructor(context: Context) {
                     packageName,
                     usageSource.resolveDisplayName(packageName),
                 ),
-                isYouTubeShortsOnly = false,
-                isFromChrome = false,
             )
             else -> null
         }
@@ -179,8 +136,8 @@ class SocialLockController private constructor(context: Context) {
             val currentLease = preferences.current().activeSessionLease
 
             if (target == null) {
-                // Leaving a restricted app/Shorts cleanly terminates the active pass so re-opening
-                // requires typing the password again and unused minutes remain in the shared pool.
+                // Leaving a restricted app cleanly terminates the active pass so re-opening
+                // requires typing the challenge again and unused minutes remain in the pool.
                 if (currentLease != null) {
                     endActiveLeaseLocked(nowMs, expired = false)
                 }
@@ -190,7 +147,7 @@ class SocialLockController private constructor(context: Context) {
             if (currentLease != null && currentLease.packageName == target.targetKey && nowMs < currentLease.maxEndMs) {
                 val updated = currentLease.copy(lastHeartbeatMs = nowMs)
                 preferences.saveActiveLease(updated)
-                ensureCountdownRunningLocked(updated, target.displayName, target.isYouTubeShortsOnly, target.isFromChrome)
+                ensureCountdownRunningLocked(updated, target.displayName, isYouTubeShortsOnly = false, isFromChrome = false)
                 return
             }
 
@@ -198,7 +155,7 @@ class SocialLockController private constructor(context: Context) {
                 endActiveLeaseLocked(nowMs, expired = false)
             }
 
-            // Debounce rapid duplicate accessibility callbacks on the same window transition
+            // Debounce rapid duplicate callbacks on the same app transition
             if (lastInterceptKey == target.targetKey && (nowMs - lastInterceptAtMs) < 1_200L) {
                 return
             }
@@ -216,22 +173,16 @@ class SocialLockController private constructor(context: Context) {
 
             onShowOverlayShield?.invoke(
                 target.displayName,
-                if (target.isFromChrome) {
-                    "Social site limited in Chrome"
-                } else {
-                    "Please open your account in Chrome to use it."
-                },
+                "Please open your account in Chrome to use it.",
                 target.targetKey,
-                target.isYouTubeShortsOnly,
             )
-            onEjectForeground?.invoke(target.isYouTubeShortsOnly || target.isFromChrome)
-            // Wait briefly for HOME/BACK transition to settle beneath the shield before starting Gate
-            delay(220L)
+            onEjectForeground?.invoke()
+            delay(180L)
             launchGateActivity(
                 targetKey = target.targetKey,
                 displayName = target.displayName,
-                isYouTubeShortsOnly = target.isYouTubeShortsOnly,
-                isFromChrome = target.isFromChrome,
+                isYouTubeShortsOnly = false,
+                isFromChrome = false,
                 mode = mode,
             )
         }
@@ -412,10 +363,9 @@ class SocialLockController private constructor(context: Context) {
                         displayName,
                         "Session time ended — closed automatically",
                         active.packageName,
-                        isYouTubeShortsOnly,
                     )
-                    onEjectForeground?.invoke(isYouTubeShortsOnly || isFromChrome)
-                    delay(220L)
+                    onEjectForeground?.invoke()
+                    delay(180L)
                     launchGateActivity(
                         targetKey = active.packageName,
                         displayName = displayName,
@@ -490,36 +440,9 @@ class SocialLockController private constructor(context: Context) {
         }
     }
 
-    private fun detectYouTubeShortsNode(rootNode: AccessibilityNodeInfo?): Boolean {
-        if (rootNode == null) return false
-        val shortsViewIds = listOf(
-            "com.google.android.youtube:id/reel_watch_fragment_container",
-            "com.google.android.youtube:id/reel_player_page_container",
-            "com.google.android.youtube:id/reel_recycler",
-            "com.google.android.youtube:id/reel_watch_player",
-        )
-        for (id in shortsViewIds) {
-            val nodes = runCatching { rootNode.findAccessibilityNodeInfosByViewId(id) }.getOrNull()
-            if (!nodes.isNullOrEmpty() && nodes.any { it.isVisibleToUser }) {
-                return true
-            }
-        }
-        val shortsTabs = runCatching { rootNode.findAccessibilityNodeInfosByText("Shorts") }.getOrNull()
-        if (!shortsTabs.isNullOrEmpty()) {
-            val selectedShortsTab = shortsTabs.any { node ->
-                node.isSelected && node.isVisibleToUser &&
-                    node.className?.toString()?.contains("TextView") == true
-            }
-            if (selectedShortsTab) return true
-        }
-        return false
-    }
-
     private data class EvaluatedTarget(
         val targetKey: String,
         val displayName: String,
-        val isYouTubeShortsOnly: Boolean,
-        val isFromChrome: Boolean,
     )
 
     companion object {

@@ -285,14 +285,11 @@ fun MainNavigation(
                         TopDestination.LOCK -> AppLockSettingsScreen(
                             uiState = uiState,
                             onBack = { selectedTab = TopDestination.TODAY },
-                            onOpenAccessibilitySettings = {
-                                context.startActivity(viewModel.openAccessibilitySettingsIntent())
+                            onOpenUsageAccessSettings = {
+                                context.startActivity(viewModel.openUsageAccessIntent())
                             },
                             onOpenOverlaySettings = {
                                 context.startActivity(viewModel.openOverlayPermissionIntent())
-                            },
-                            onOpenAppInfoSettings = {
-                                context.startActivity(viewModel.openAppDetailsIntent())
                             },
                             onOpenBatterySettings = {
                                 context.startActivity(viewModel.openBatteryOptimizationIntent())
@@ -349,14 +346,11 @@ fun MainNavigation(
                 AppLockSettingsScreen(
                     uiState = uiState,
                     onBack = { backStack.removeLastOrNull() },
-                    onOpenAccessibilitySettings = {
-                        context.startActivity(viewModel.openAccessibilitySettingsIntent())
+                    onOpenUsageAccessSettings = {
+                        context.startActivity(viewModel.openUsageAccessIntent())
                     },
                     onOpenOverlaySettings = {
                         context.startActivity(viewModel.openOverlayPermissionIntent())
-                    },
-                    onOpenAppInfoSettings = {
-                        context.startActivity(viewModel.openAppDetailsIntent())
                     },
                     onOpenBatterySettings = {
                         context.startActivity(viewModel.openBatteryOptimizationIntent())

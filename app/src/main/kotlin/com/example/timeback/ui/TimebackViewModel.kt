@@ -28,6 +28,7 @@ import com.example.timeback.domain.SocialLockStats
 import com.example.timeback.domain.TimeRegainedSummary
 import com.example.timeback.domain.TimeZoneRule
 import com.example.timeback.domain.UsageAggregator
+import com.example.timeback.lock.AppLockMonitorService
 import com.example.timeback.lock.SocialLockController
 import com.example.timeback.lock.SocialLockPermissionMonitor
 import com.example.timeback.lock.SocialLockPermissionStatus
@@ -301,6 +302,7 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         resumeTick.value = System.currentTimeMillis()
         lockPermissionsFlow.value = SocialLockPermissionMonitor.checkStatus(getApplication())
         lockController.reconcileOnStartupOrResume()
+        AppLockMonitorService.ensureRunningIfPermitted(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             installedAppsFlow.value = repository.getInstalledUserApps()
             val hasAccess = repository.hasUsageAccess()
@@ -481,11 +483,7 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openAccessibilitySettingsIntent() = SocialLockPermissionMonitor.buildAccessibilitySettingsIntent()
-
     fun openOverlayPermissionIntent() = SocialLockPermissionMonitor.buildOverlayPermissionIntent(getApplication())
-
-    fun openAppDetailsIntent() = SocialLockPermissionMonitor.buildAppDetailsSettingsIntent(getApplication())
 
     fun openBatteryOptimizationIntent() = SocialLockPermissionMonitor.buildBatteryOptimizationSettingsIntent(getApplication())
 

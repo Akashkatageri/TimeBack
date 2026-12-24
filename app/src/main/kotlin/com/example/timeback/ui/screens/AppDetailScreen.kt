@@ -190,11 +190,11 @@ fun AppDetailScreen(
                                 Text(
                                     text = when {
                                         isExcluded -> "Permanently excluded (WhatsApp stays open)"
-                                        isChrome -> "Managed via Chrome Social Guard (${if (cfg.chromeSocialGuardEnabled) "On" else "Off"})"
+                                        isChrome -> "Stays open for mindful Chrome web access"
                                         isYouTube -> when (cfg.youtubeLockMode) {
-                                            YouTubeLockMode.SHORTS_ONLY -> "YouTube Shorts locked · regular videos open"
-                                            YouTubeLockMode.FULL_APP -> "Entire YouTube app locked"
                                             YouTubeLockMode.OFF -> "Unlocked"
+                                            YouTubeLockMode.SHORTS_ONLY,
+                                            YouTubeLockMode.FULL_APP -> "Locked · ${cfg.hourlyCapMinutes} min/hr shared pool"
                                         }
                                         isSelected -> "Locked · ${cfg.hourlyCapMinutes} min/hr shared pool"
                                         else -> "Not locked"

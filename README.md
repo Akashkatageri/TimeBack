@@ -12,11 +12,9 @@
 
 Inside Timeback → **App Lock** tab:
 1. App Lock is **always enforced** (there is no global off switch, biometrics, or paste bypass). Pick which apps to lock (**Select apps to lock** — search and check any installed apps; also toggleable directly from **Apps → App Details**).
-2. Enable **Accessibility Guard** and **Display over other apps**.
-   - On Android 13–17 sideloaded APKs, if the Accessibility switch is grayed out: tap **Open App Info** → **⋮ menu (top right)** → **Allow restricted settings**, then return and enable **Timeback App Lock Guard**.
-3. Pick your shared rolling hourly cap (**5 min / hr** or **10 min / hr**) across **Instagram**, **Facebook**, **Reddit**, **X (Twitter)**, **YouTube** (`Shorts only` / `Full app` / `Off`), plus any extra selected apps and optional **Experimental Chrome Social Guard** (`instagram.com`, `facebook.com`, `reddit.com`, `x.com`, `youtube.com/shorts`). **WhatsApp** is permanently excluded.
+2. Enable **Usage Access** and **Display over other apps** — no Accessibility Service or Restricted Settings workaround needed, so GitHub APKs install cleanly under Google Play Protect.
+3. Pick your shared rolling hourly cap (**5 min / hr** or **10 min / hr**) across **Instagram**, **Facebook**, **Reddit**, **X (Twitter)**, **YouTube** (`Full app` / `Off`), plus any extra selected apps. **WhatsApp** is permanently excluded.
 4. Unlocking an intercepted app requires a **10s mindful wait**, **typing the displayed challenge sentence manually with pasting disabled** (no biometrics), and selecting **2m / 5m / 10m** before entering.
-5. *(Google Play notice: Timeback runs strictly locally for personal sideloaded use and never stores screen text or URLs. If distributing publicly via Google Play, add prominent user disclosure and declare the [Google Play Accessibility API policy](https://support.google.com/googleplay/android-developer/answer/10964491) justification.)*
 
 ## App Download
 

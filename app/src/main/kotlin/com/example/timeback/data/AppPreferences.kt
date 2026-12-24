@@ -67,9 +67,10 @@ class AppPreferences(context: Context) {
         } else {
             SocialLockPolicy.DEFAULT_LOCKED_PACKAGES
         }
-        val ytMode = prefs.getString(KEY_SOCIAL_YT_MODE, YouTubeLockMode.SHORTS_ONLY.name)
+        val ytMode = prefs.getString(KEY_SOCIAL_YT_MODE, YouTubeLockMode.FULL_APP.name)
             ?.let { raw -> runCatching { YouTubeLockMode.valueOf(raw) }.getOrNull() }
-            ?: YouTubeLockMode.SHORTS_ONLY
+            ?.let { if (it == YouTubeLockMode.SHORTS_ONLY) YouTubeLockMode.FULL_APP else it }
+            ?: YouTubeLockMode.FULL_APP
         val activeLease = prefs.getString(KEY_SOCIAL_ACTIVE_LEASE_JSON, null)?.let { raw ->
             runCatching { json.decodeFromString<ActiveSessionLease>(raw) }.getOrNull()
         }

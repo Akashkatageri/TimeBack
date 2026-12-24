@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.timeback.data.TimebackRepository
+import com.example.timeback.lock.AppLockMonitorService
 import java.util.concurrent.TimeUnit
 
 class UsageSyncWorker(
@@ -18,6 +19,7 @@ class UsageSyncWorker(
 
     override suspend fun doWork(): Result {
         val repo = TimebackRepository.getInstance(applicationContext)
+        AppLockMonitorService.ensureRunningIfPermitted(applicationContext)
         return try {
             repo.syncNow(manual = false)
             Result.success()

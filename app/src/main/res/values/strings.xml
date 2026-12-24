@@ -4,6 +4,4 @@
     <string name="widget_small_description">Compact 2×1 bar showing remaining distraction budget or tracked time with progress ring.</string>
     <string name="widget_wide_name">Top Distractions (Compact)</string>
     <string name="widget_wide_description">Compact widget showing your top three distracting apps today with optional privacy mode.</string>
-    <string name="app_lock_service_label">Timeback App Lock Guard</string>
-    <string name="app_lock_accessibility_description">Enforces your local 5–10 min/hr social media limits, prompts Chrome web use, and closes expired sessions automatically. Zero browsing text, passwords, or URLs are ever stored.</string>
 </resources>
