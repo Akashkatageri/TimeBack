@@ -487,26 +487,6 @@ class TimebackRepository(
         refreshWidgetSnapshotAndWidgets(nowProvider())
     }
 
-    suspend fun setOtaAutoDownloadEnabled(enabled: Boolean) {
-        preferences.update { putBoolean(AppPreferences.KEY_OTA_AUTO_DOWNLOAD, enabled) }
-        if (enabled) {
-            WorkScheduler.schedulePeriodicOtaCheck(appContext)
-        } else {
-            WorkScheduler.cancelPeriodicOtaCheck(appContext)
-        }
-    }
-
-    suspend fun setOtaRepoSlug(slug: String) {
-        val cleaned = slug.trim()
-            .removePrefix("https://github.com/")
-            .removePrefix("http://github.com/")
-            .removeSuffix(".git")
-            .trim('/')
-        if (cleaned.contains('/')) {
-            preferences.update { putString(AppPreferences.KEY_OTA_REPO_SLUG, cleaned) }
-        }
-    }
-
     suspend fun pauseTracking() {
         val nowMs = nowProvider()
         if (preferences.current().trackingPaused) return
@@ -607,14 +587,10 @@ class TimebackRepository(
                 putBoolean(AppPreferences.KEY_TRACKING_PAUSED, true)
                 putBoolean(AppPreferences.KEY_ONBOARDING_DONE, false)
             }
-            // Clear cached share images & downloaded OTA APKs
+            // Clear cached share images
             val sharesDir = File(appContext.cacheDir, "shares")
             if (sharesDir.exists()) {
                 sharesDir.deleteRecursively()
-            }
-            val updatesDir = File(appContext.cacheDir, "updates")
-            if (updatesDir.exists()) {
-                updatesDir.deleteRecursively()
             }
             WidgetSnapshotStore.clear(appContext)
             widgetRefreshHook(appContext)

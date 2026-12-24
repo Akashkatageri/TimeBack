@@ -254,7 +254,6 @@ fun MainNavigation(
                             onOpenAppDetail = { pkg -> backStack.add(AppDetailRoute(pkg)) },
                             onSaveBudget = viewModel::setDailyBudget,
                             onOverrideVisit = viewModel::overrideVisit,
-                            onInstallUpdate = viewModel::installReadyUpdate,
                             onOpenAppLockSettings = { selectedTab = TopDestination.LOCK },
                             onOpenRecapStory = { recap, startInSummary ->
                                 inProgressRecapOverride = recap
@@ -315,11 +314,9 @@ fun MainNavigation(
                             onSetRecapRemindersEnabled = viewModel::setRecapRemindersEnabled,
                             onSetWidgetPrivacyHideNames = viewModel::setWidgetPrivacyHideNames,
                             onSelectTimeZone = viewModel::scheduleTimeZoneChange,
-                            onSetOtaAutoDownloadEnabled = viewModel::setOtaAutoDownloadEnabled,
-                            onSetOtaRepoSlug = viewModel::setOtaRepoSlug,
-                            onCheckForUpdates = viewModel::checkForUpdatesNow,
-                            onDownloadUpdate = viewModel::downloadUpdate,
-                            onInstallUpdate = viewModel::installReadyUpdate,
+                            onOpenDownloadLink = {
+                                context.startActivity(viewModel.openAppDownloadPageIntent())
+                            },
                             onOpenAppLockSettings = { selectedTab = TopDestination.LOCK },
                             onDeleteAllData = { verified ->
                                 viewModel.deleteAllData(verified)

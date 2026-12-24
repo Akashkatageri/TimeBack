@@ -134,11 +134,15 @@ class TimebackUiInstrumentedTest {
         }
         composeRule.onNodeWithText("All apps").assertIsDisplayed()
 
-        // Verify Settings tab (4th tab)
+        // Verify Settings tab (4th tab) and App Download link (no in-app OTA installer)
         composeRule.onNodeWithTag("nav_tab_SETTINGS").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.onAllNodesWithText("Tracking").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("Reporting time zone").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("App Download"))
+        composeRule.onNodeWithText("App Download").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_download_url_link").assertIsDisplayed()
+        composeRule.onNodeWithTag("app_download_button").assertIsDisplayed()
     }
 }

@@ -26,11 +26,6 @@ data class TimebackSettings(
     val lastElapsedRealtimeMs: Long? = null,
     val widgetPrivacyHideNames: Boolean = false,
     val lastWidgetSnapshotDate: String? = null,
-    val otaAutoDownloadEnabled: Boolean = false,
-    val otaRepoSlug: String = AppPreferences.DEFAULT_OTA_REPO,
-    val otaLastCheckedMs: Long? = null,
-    val otaDownloadedVersion: String? = null,
-    val otaDownloadedApkPath: String? = null,
     val socialLockEnabled: Boolean = true,
     val socialHourlyCapMinutes: Int = 10,
     val socialLockedPackages: Set<String> = SocialLockPolicy.DEFAULT_LOCKED_PACKAGES,
@@ -65,7 +60,6 @@ class AppPreferences(context: Context) {
         val lostAt = if (prefs.contains(KEY_PERM_LOST_MS)) prefs.getLong(KEY_PERM_LOST_MS, 0L) else null
         val lastWall = if (prefs.contains(KEY_LAST_WALL_MS)) prefs.getLong(KEY_LAST_WALL_MS, 0L) else null
         val lastElapsed = if (prefs.contains(KEY_LAST_ELAPSED_MS)) prefs.getLong(KEY_LAST_ELAPSED_MS, 0L) else null
-        val otaChecked = if (prefs.contains(KEY_OTA_LAST_CHECKED_MS)) prefs.getLong(KEY_OTA_LAST_CHECKED_MS, 0L) else null
         val storedPackages = if (prefs.contains(KEY_SOCIAL_LOCKED_PACKAGES)) {
             SocialLockPolicy.filterAllowedCustomPackages(
                 prefs.getStringSet(KEY_SOCIAL_LOCKED_PACKAGES, emptySet()).orEmpty()
@@ -95,11 +89,6 @@ class AppPreferences(context: Context) {
             lastElapsedRealtimeMs = lastElapsed,
             widgetPrivacyHideNames = prefs.getBoolean(KEY_WIDGET_PRIVACY_HIDE_NAMES, false),
             lastWidgetSnapshotDate = prefs.getString(KEY_WIDGET_SNAPSHOT_DATE, null),
-            otaAutoDownloadEnabled = prefs.getBoolean(KEY_OTA_AUTO_DOWNLOAD, false),
-            otaRepoSlug = prefs.getString(KEY_OTA_REPO_SLUG, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_OTA_REPO,
-            otaLastCheckedMs = otaChecked,
-            otaDownloadedVersion = prefs.getString(KEY_OTA_DOWNLOADED_VERSION, null),
-            otaDownloadedApkPath = prefs.getString(KEY_OTA_DOWNLOADED_APK_PATH, null),
             socialLockEnabled = true,
             socialHourlyCapMinutes = prefs.getInt(KEY_SOCIAL_HOURLY_CAP_MIN, 10).let { if (it <= 5) 5 else 10 },
             socialLockedPackages = storedPackages,
@@ -145,12 +134,6 @@ class AppPreferences(context: Context) {
         const val KEY_LAST_ELAPSED_MS = "last_elapsed_ms"
         const val KEY_WIDGET_PRIVACY_HIDE_NAMES = "widget_privacy_hide_names"
         const val KEY_WIDGET_SNAPSHOT_DATE = "widget_snapshot_date"
-        const val KEY_OTA_AUTO_DOWNLOAD = "ota_auto_download"
-        const val KEY_OTA_REPO_SLUG = "ota_repo_slug"
-        const val KEY_OTA_LAST_CHECKED_MS = "ota_last_checked_ms"
-        const val KEY_OTA_DOWNLOADED_VERSION = "ota_downloaded_version"
-        const val KEY_OTA_DOWNLOADED_APK_PATH = "ota_downloaded_apk_path"
-        const val DEFAULT_OTA_REPO = "Akashkatageri/TimeBack"
 
         const val KEY_SOCIAL_LOCK_ENABLED = "social_lock_enabled"
         const val KEY_SOCIAL_HOURLY_CAP_MIN = "social_hourly_cap_min"

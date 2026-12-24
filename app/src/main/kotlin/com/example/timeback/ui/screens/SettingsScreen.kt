@@ -22,12 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -48,13 +43,15 @@ import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.domain.TimeFormatting
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.ui.TimebackUiState
+import com.example.timeback.ui.TimebackViewModel
 import com.example.timeback.ui.components.BudgetEditDialog
 import com.example.timeback.ui.components.CompactPillButton
 import com.example.timeback.ui.components.TimebackCard
 import com.example.timeback.ui.components.formatShortTime
 import com.example.timeback.ui.lock.ChallengeSentenceBox
 import com.example.timeback.ui.lock.ManualChallengeTextField
-import com.example.timeback.update.OtaUpdateState
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextDecoration
 import java.time.ZoneId
 
 @Composable
@@ -69,11 +66,7 @@ fun SettingsScreen(
     onSetRecapRemindersEnabled: (Boolean) -> Unit,
     onSetWidgetPrivacyHideNames: (Boolean) -> Unit,
     onSelectTimeZone: (ZoneId) -> Unit,
-    onSetOtaAutoDownloadEnabled: (Boolean) -> Unit,
-    onSetOtaRepoSlug: (String) -> Unit,
-    onCheckForUpdates: () -> Unit,
-    onDownloadUpdate: (version: String, downloadUrl: String, sizeBytes: Long, notes: String) -> Unit,
-    onInstallUpdate: (apkPath: String) -> Unit,
+    onOpenDownloadLink: () -> Unit,
     onOpenAppLockSettings: () -> Unit,
     onDeleteAllData: (verifiedChallenge: Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -81,7 +74,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showBudgetDialog by remember { mutableStateOf(false) }
     var showZonePicker by remember { mutableStateOf(false) }
-    var showRepoDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deleteSentenceInput by remember { mutableStateOf("") }
     var deleteSentenceError by remember { mutableStateOf<String?>(null) }
@@ -109,7 +101,9 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("settings_list"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -367,134 +361,38 @@ fun SettingsScreen(
             }
         }
 
-        // App Updates (OTA via GitHub Releases)
+        // App Download link (GitHub Releases — no in-app OTA installer)
         item {
-            SectionCard(title = "App Updates (OTA)") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-download updates (OTA)", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Downloads new GitHub Releases in background",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = uiState.otaAutoDownloadEnabled,
-                        onCheckedChange = onSetOtaAutoDownloadEnabled,
-                    )
-                }
-
-                androidx.compose.material3.HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 10.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            SectionCard(title = "App Download") {
+                Text(
+                    text = "Installed v${uiState.appVersionName} · Offline build",
+                    style = MaterialTheme.typography.titleMedium,
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Update source", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "github.com/${uiState.otaRepoSlug} · v${uiState.appVersionName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    CompactPillButton(
-                        text = "Edit",
-                        onClick = { showRepoDialog = true },
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                when (val ota = uiState.otaUpdateState) {
-                    OtaUpdateState.Idle -> {
-                        val lastCheckedText = uiState.otaLastCheckedMs?.let { "Last checked ${formatShortTime(it)}" }
-                            ?: "Not checked yet"
-                        Text(
-                            text = lastCheckedText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    OtaUpdateState.Checking -> {
-                        Text("Checking GitHub Releases...", style = MaterialTheme.typography.bodySmall)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    is OtaUpdateState.UpToDate -> {
-                        Text(
-                            text = "Up to date (v${ota.currentVersion}).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    is OtaUpdateState.UpdateAvailable -> {
-                        val sizeMb = String.format(java.util.Locale.US, "%.1f MB", ota.sizeBytes / (1024.0 * 1024.0))
-                        Text(
-                            text = "Update v${ota.version} available ($sizeMb).",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                onDownloadUpdate(ota.version, ota.downloadUrl, ota.sizeBytes, ota.releaseNotes)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Download v${ota.version}")
-                        }
-                    }
-                    is OtaUpdateState.Downloading -> {
-                        Text(
-                            text = "Downloading v${ota.version} (${ota.progressPercent}%)...",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            progress = { (ota.progressPercent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    is OtaUpdateState.ReadyToInstall -> {
-                        Text(
-                            text = "v${ota.version} ready to install.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { onInstallUpdate(ota.apkPath) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Install v${ota.version}")
-                        }
-                    }
-                    is OtaUpdateState.Error -> {
-                        Text(
-                            text = ota.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Opens GitHub Releases in your browser so you can download the latest APK.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = TimebackViewModel.APP_DOWNLOAD_URL,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onOpenDownloadLink() }
+                        .padding(vertical = 4.dp)
+                        .testTag("app_download_url_link"),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 CompactPillButton(
-                    text = "Check for updates",
-                    enabled = uiState.otaUpdateState !is OtaUpdateState.Checking &&
-                        uiState.otaUpdateState !is OtaUpdateState.Downloading,
-                    onClick = onCheckForUpdates,
-                    modifier = Modifier.fillMaxWidth(),
+                    text = "Download latest APK",
+                    onClick = onOpenDownloadLink,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("app_download_button"),
                 )
             }
         }
@@ -549,17 +447,6 @@ fun SettingsScreen(
             onSelect = { zone ->
                 onSelectTimeZone(zone)
                 showZonePicker = false
-            },
-        )
-    }
-
-    if (showRepoDialog) {
-        OtaRepoEditDialog(
-            currentSlug = uiState.otaRepoSlug,
-            onDismiss = { showRepoDialog = false },
-            onSave = { slug ->
-                onSetOtaRepoSlug(slug)
-                showRepoDialog = false
             },
         )
     }
@@ -712,58 +599,6 @@ private fun TimeZonePickerDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Close")
-            }
-        },
-    )
-}
-
-@Composable
-private fun OtaRepoEditDialog(
-    currentSlug: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit,
-) {
-    var input by remember(currentSlug) { mutableStateOf(currentSlug) }
-    val valid = input.trim()
-        .removePrefix("https://github.com/")
-        .removePrefix("http://github.com/")
-        .removeSuffix(".git")
-        .trim('/')
-        .split('/')
-        .let { it.size == 2 && it[0].isNotBlank() && it[1].isNotBlank() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("GitHub OTA source") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Enter the GitHub repository (owner/repo or URL) whose Releases provide Timeback APK updates.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    label = { Text("GitHub repository") },
-                    placeholder = { Text("Akashkatageri/TimeBack") },
-                    singleLine = true,
-                    isError = input.isNotBlank() && !valid,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { if (valid) onSave(input) },
-                enabled = valid,
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
             }
         },
     )

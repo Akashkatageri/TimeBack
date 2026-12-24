@@ -1,6 +1,10 @@
 package com.example.timeback.ui
 
 import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.timeback.data.AppPreferences
@@ -27,8 +31,6 @@ import com.example.timeback.domain.UsageAggregator
 import com.example.timeback.lock.SocialLockController
 import com.example.timeback.lock.SocialLockPermissionMonitor
 import com.example.timeback.lock.SocialLockPermissionStatus
-import com.example.timeback.update.OtaUpdateManager
-import com.example.timeback.update.OtaUpdateState
 import com.example.timeback.worker.WorkScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,10 +89,6 @@ data class TimebackUiState(
     val appsMap: Map<String, AppClassificationEntity> = emptyMap(),
     val installedUserApps: List<Pair<String, String>> = emptyList(),
     val clock: ReportingClock = ReportingClock(emptyList()),
-    val otaAutoDownloadEnabled: Boolean = false,
-    val otaRepoSlug: String = AppPreferences.DEFAULT_OTA_REPO,
-    val otaLastCheckedMs: Long? = null,
-    val otaUpdateState: OtaUpdateState = OtaUpdateState.Idle,
     val appVersionName: String = "1.0",
     val socialLockConfig: SocialLockConfig = SocialLockConfig(),
     val socialLockPermissions: SocialLockPermissionStatus = SocialLockPermissionStatus(),
@@ -100,7 +98,6 @@ data class TimebackUiState(
 class TimebackViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TimebackRepository.getInstance(application)
-    private val otaUpdateManager = OtaUpdateManager.getInstance(application)
     private val lockController = SocialLockController.getInstance(application)
     private val filters = MutableStateFlow(FilterState())
     private val installedAppsFlow = MutableStateFlow<List<Pair<String, String>>>(emptyList())
@@ -117,7 +114,6 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
                 WorkScheduler.schedulePeriodicSync(getApplication())
             }
             repository.syncNow(manual = false)
-            maybeAutoCheckOta()
         }
     }
 
@@ -126,7 +122,6 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         repository.syncInProgress,
         filters,
         installedAppsFlow,
-        otaUpdateManager.state,
         lockPermissionsFlow,
         resumeTick,
     ) { values ->
@@ -136,9 +131,8 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         val f = values[2] as FilterState
         @Suppress("UNCHECKED_CAST")
         val installed = values[3] as List<Pair<String, String>>
-        val otaState = values[4] as OtaUpdateState
-        val lockPerms = values[5] as SocialLockPermissionStatus
-        buildUiState(snapshot, syncing, f, installed, otaState, lockPerms)
+        val lockPerms = values[4] as SocialLockPermissionStatus
+        buildUiState(snapshot, syncing, f, installed, lockPerms)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -150,7 +144,6 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
         syncing: Boolean,
         f: FilterState,
         installed: List<Pair<String, String>>,
-        otaState: OtaUpdateState,
         lockPerms: SocialLockPermissionStatus,
     ): TimebackUiState {
         val nowMs = System.currentTimeMillis()
@@ -297,11 +290,7 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
             appsMap = appsMap,
             installedUserApps = installed,
             clock = clock,
-            otaAutoDownloadEnabled = snapshot.settings.otaAutoDownloadEnabled,
-            otaRepoSlug = snapshot.settings.otaRepoSlug,
-            otaLastCheckedMs = snapshot.settings.otaLastCheckedMs,
-            otaUpdateState = otaState,
-            appVersionName = otaUpdateManager.currentAppVersionName(),
+            appVersionName = readCurrentAppVersionName(),
             socialLockConfig = snapshot.settings.toSocialLockConfig(),
             socialLockPermissions = lockPerms,
             socialLockStats = snapshot.socialLockStats,
@@ -468,7 +457,6 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteAllData(verifiedLockChallenge: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            otaUpdateManager.clearCachedUpdates()
             if (repository.deleteAllData(verifiedLockChallenge)) {
                 filters.value = FilterState(appsAnchorDate = LocalDate.now())
             }
@@ -501,62 +489,33 @@ class TimebackViewModel(application: Application) : AndroidViewModel(application
 
     fun openBatteryOptimizationIntent() = SocialLockPermissionMonitor.buildBatteryOptimizationSettingsIntent(getApplication())
 
-    fun setOtaAutoDownloadEnabled(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.setOtaAutoDownloadEnabled(enabled)
-            if (enabled) {
-                otaUpdateManager.checkForUpdates(autoDownloadIfAvailable = true, notifyIfDownloaded = false)
-            }
+    fun openAppDownloadPageIntent(): Intent {
+        return Intent(Intent.ACTION_VIEW, Uri.parse(APP_DOWNLOAD_URL)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 
-    fun setOtaRepoSlug(slug: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.setOtaRepoSlug(slug)
-        }
-    }
-
-    fun checkForUpdatesNow() {
-        viewModelScope.launch(Dispatchers.IO) {
-            otaUpdateManager.checkForUpdates(
-                autoDownloadIfAvailable = uiState.value.otaAutoDownloadEnabled,
-                notifyIfDownloaded = false,
-            )
-        }
-    }
-
-    fun downloadUpdate(version: String, downloadUrl: String, sizeBytes: Long, releaseNotes: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            otaUpdateManager.downloadUpdate(
-                version = version,
-                downloadUrl = downloadUrl,
-                expectedSize = sizeBytes,
-                releaseNotes = releaseNotes,
-                notifyOnComplete = false,
-            )
-        }
-    }
-
-    fun installReadyUpdate(apkPath: String) {
+    private fun readCurrentAppVersionName(): String {
         val ctx = getApplication<Application>()
-        if (!otaUpdateManager.canInstallPackages()) {
-            ctx.startActivity(otaUpdateManager.buildUnknownSourcesPermissionIntent())
-        } else {
-            otaUpdateManager.buildInstallApkIntent(apkPath)?.let { intent ->
-                ctx.startActivity(intent)
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.packageManager.getPackageInfo(
+                    ctx.packageName,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             }
-        }
-    }
-
-    private suspend fun maybeAutoCheckOta() {
-        val prefs = AppPreferences.getInstance(getApplication()).current()
-        if (!prefs.otaAutoDownloadEnabled) return
-        WorkScheduler.schedulePeriodicOtaCheck(getApplication())
-        val last = prefs.otaLastCheckedMs
-        if (last == null || (System.currentTimeMillis() - last) > 6L * 3_600_000L) {
-            otaUpdateManager.checkForUpdates(autoDownloadIfAvailable = true, notifyIfDownloaded = false)
+            info.versionName ?: "1.0"
+        } catch (_: Exception) {
+            "1.0"
         }
     }
 
     fun openUsageAccessIntent() = com.example.timeback.data.AndroidUsageSource(getApplication()).openUsageAccessSettingsIntent()
+
+    companion object {
+        const val APP_DOWNLOAD_URL = "https://github.com/Akashkatageri/TimeBack/releases/latest"
+    }
 }

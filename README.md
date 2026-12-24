@@ -1,6 +1,6 @@
 # Timeback
 
-**Timeback** is a privacy-first, offline native Android app (Android 10+) that tracks foreground app sessions using `UsageStatsManager`, tracks **Today**, **This Week**, and **This Month** usage on the home tab, enforces a **Social Media App Lock** (excluding WhatsApp) with non-pasteable displayed sentence challenges, Chrome web nudges, and shared hourly limits, provides compact Glance widgets, builds 5-card monthly/annual recaps, and supports **automatic OTA updates** from GitHub Releases.
+**Timeback** is a privacy-first, 100% offline native Android app (Android 10+, zero internet permission) that tracks foreground app sessions using `UsageStatsManager`, tracks **Today**, **This Week**, and **This Month** usage on the home tab, enforces a **Social Media App Lock** (excluding WhatsApp) with non-pasteable displayed sentence challenges, Chrome web nudges, and shared hourly limits, provides compact Glance widgets, builds 5-card monthly/annual recaps, and includes a direct download link in Settings for fetching new APK releases in your browser.
 
 ## Install on Another Android Device
 
@@ -18,12 +18,10 @@ Inside Timeback → **App Lock** tab:
 4. Unlocking an intercepted app requires a **10s mindful wait**, **typing the displayed challenge sentence manually with pasting disabled** (no biometrics), and selecting **2m / 5m / 10m** before entering.
 5. *(Google Play notice: Timeback runs strictly locally for personal sideloaded use and never stores screen text or URLs. If distributing publicly via Google Play, add prominent user disclosure and declare the [Google Play Accessibility API policy](https://support.google.com/googleplay/android-developer/answer/10964491) justification.)*
 
-## Automatic OTA Updates
+## App Download
 
-Inside Timeback → **Settings** → **App Updates (OTA)**:
-- Enable **Auto-download updates (OTA)** to check `github.com/Akashkatageri/TimeBack` Releases automatically in the background via WorkManager and download newer `.apk` updates into private cache.
-- When an update finishes downloading, a 1-tap **Install** banner appears on **Today** and in **Settings** (or tap **Check for updates** anytime to check manually).
-- You can also edit the GitHub `owner/repo` update source inside **Settings**.
+Inside Timeback → **Settings** → **App Download**:
+- Shows your installed version and a direct link to `https://github.com/Akashkatageri/TimeBack/releases/latest` that opens in your browser so you can download the latest `.apk` manually (recommended to install via `adb install -r Timeback-v*.apk` on Android devices where Play Protect blocks sideloaded Accessibility apps).
 
 ### Signing Note for In-Place OTA Upgrades
 

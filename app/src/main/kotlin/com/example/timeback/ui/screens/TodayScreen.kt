@@ -83,7 +83,6 @@ import com.example.timeback.ui.theme.HeroPineOnContainer
 import com.example.timeback.ui.theme.HeroPineRingActive
 import com.example.timeback.ui.theme.HeroPineTrack
 import com.example.timeback.ui.theme.distractionColor
-import com.example.timeback.update.OtaUpdateState
 import java.time.Instant
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -101,7 +100,6 @@ fun TodayScreen(
     onOpenAppDetail: (String) -> Unit,
     onSaveBudget: (Int?) -> Unit,
     onOverrideVisit: (visitId: String, label: AppLabel?) -> Unit,
-    onInstallUpdate: (apkPath: String) -> Unit,
     onOpenAppLockSettings: () -> Unit,
     onOpenRecapStory: (RecapStoryPayload, startInSummary: Boolean) -> Unit,
     onOpenAllRecaps: () -> Unit,
@@ -212,18 +210,6 @@ fun TodayScreen(
                     actionLabel = "Resume",
                     onAction = onResumeTracking,
                     isPaused = true,
-                )
-            }
-        }
-
-        val readyUpdate = uiState.otaUpdateState as? OtaUpdateState.ReadyToInstall
-        if (readyUpdate != null) {
-            item {
-                StatusBannerCard(
-                    title = "Update v${readyUpdate.version} ready",
-                    message = "Downloaded automatically via OTA. Tap to install.",
-                    actionLabel = "Install",
-                    onAction = { onInstallUpdate(readyUpdate.apkPath) },
                 )
             }
         }

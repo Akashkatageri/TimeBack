@@ -19,10 +19,8 @@ object TimebackNotifications {
 
     const val CHANNEL_BUDGET = "timeback_budget_alerts"
     const val CHANNEL_RECAPS = "timeback_recap_reminders"
-    const val CHANNEL_UPDATES = "timeback_ota_updates"
     const val CHANNEL_LOCK_SESSION = "timeback_lock_sessions"
     const val BUDGET_NOTIFICATION_ID = 9001
-    const val OTA_NOTIFICATION_ID = 9002
     const val LOCK_SESSION_NOTIFICATION_ID = 9003
     const val LOCK_WARNING_NOTIFICATION_ID = 9004
 
@@ -51,13 +49,6 @@ object TimebackNotifications {
         ).apply {
             description = "Optional reminder when a new Timeback recap story is ready."
         }
-        val updateChannel = NotificationChannel(
-            CHANNEL_UPDATES,
-            "App updates (OTA)",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Notifies when an automatic OTA update APK has finished downloading."
-        }
         val lockSessionChannel = NotificationChannel(
             CHANNEL_LOCK_SESSION,
             "Social App Lock timers",
@@ -67,8 +58,8 @@ object TimebackNotifications {
         }
         manager.createNotificationChannel(budgetChannel)
         manager.createNotificationChannel(recapChannel)
-        manager.createNotificationChannel(updateChannel)
         manager.createNotificationChannel(lockSessionChannel)
+        manager.deleteNotificationChannel("timeback_ota_updates")
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -142,33 +133,6 @@ object TimebackNotifications {
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(spec.notificationId, notification)
-        return true
-    }
-
-    fun sendOtaUpdateReady(
-        context: Context,
-        version: String,
-    ): Boolean {
-        if (!hasNotificationPermission(context)) return false
-        ensureChannels(context)
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_NAV_TARGET, TARGET_SETTINGS)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            OTA_NOTIFICATION_ID,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL_UPDATES)
-            .setSmallIcon(R.drawable.ic_timeback_notification)
-            .setContentTitle("Timeback $version downloaded")
-            .setContentText("Tap to install the update.")
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-        NotificationManagerCompat.from(context).notify(OTA_NOTIFICATION_ID, notification)
         return true
     }
 
