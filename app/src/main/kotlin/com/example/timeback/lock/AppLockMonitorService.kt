@@ -25,7 +25,6 @@ import androidx.core.content.ContextCompat
 import com.example.timeback.data.AndroidUsageSource
 import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.notifications.TimebackNotifications
-import com.example.timeback.ui.lock.AppLockGateActivity
 import com.example.timeback.ui.lock.GateLaunchMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +55,9 @@ class AppLockMonitorService : Service() {
 
     @Volatile
     private var lastForegroundPackage: String? = null
+
+    @Volatile
+    private var activeShieldTargetKey: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -207,6 +209,7 @@ class AppLockMonitorService : Service() {
     ) {
         if (!Settings.canDrawOverlays(this)) return
         val wm = windowManager ?: return
+        if (shieldView != null && activeShieldTargetKey == targetKey) return
         hideShieldOnMainThread()
 
         val container = LinearLayout(this).apply {
@@ -232,19 +235,25 @@ class AppLockMonitorService : Service() {
             val topMargin = (12 * resources.displayMetrics.density).toInt()
             setPadding(0, topMargin, 0, topMargin * 2)
         }
+        val openChromeButton = if (SocialLockPolicy.chromeFallbackUrlFor(targetKey) != null) {
+            Button(this).apply {
+                text = "Open in Chrome"
+                setOnClickListener {
+                    // Keep overlay attached while PendingIntent launches Chrome, then dismiss
+                    controller.openTargetInChrome(targetKey)
+                }
+            }
+        } else null
         val openGateButton = Button(this).apply {
             text = "Open Timeback Lock"
             setOnClickListener {
-                hideShieldOnMainThread()
-                val intent = AppLockGateActivity.createIntent(
-                    context = applicationContext,
+                // Keep overlay attached while launching Gate so Android 15/16 allows the launch;
+                // AppLockGateActivity.onResume() hides the shield once rendered.
+                controller.launchGateFromOverlay(
                     targetKey = targetKey,
                     displayName = appName,
-                    isYouTubeShortsOnly = false,
-                    isFromChrome = false,
                     mode = GateLaunchMode.PROMPT,
                 )
-                applicationContext.startActivity(intent)
             }
         }
         val leaveButton = Button(this).apply {
@@ -256,6 +265,7 @@ class AppLockMonitorService : Service() {
 
         container.addView(titleView)
         container.addView(subtitleView)
+        openChromeButton?.let { container.addView(it) }
         container.addView(openGateButton)
         container.addView(leaveButton)
 
@@ -270,12 +280,14 @@ class AppLockMonitorService : Service() {
         runCatching {
             wm.addView(container, params)
             shieldView = container
+            activeShieldTargetKey = targetKey
         }
     }
 
     private fun hideShieldOnMainThread() {
         val current = shieldView ?: return
         shieldView = null
+        activeShieldTargetKey = null
         runCatching {
             windowManager?.removeViewImmediate(current)
         }

@@ -1,6 +1,7 @@
 package com.example.timeback.lock
 
 import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -186,6 +187,7 @@ class SocialLockController private constructor(context: Context) {
                 "Please open your account in Chrome to use it.",
                 target.targetKey,
             )
+            delay(100L)
             launchGateActivity(
                 targetKey = target.targetKey,
                 displayName = target.displayName,
@@ -277,12 +279,12 @@ class SocialLockController private constructor(context: Context) {
         scope.launch {
             repository.recordLockEvent(targetKey, LockEventType.LEFT_TO_HOME)
         }
-        onHideOverlayShield?.invoke()
         val home = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        appContext.startActivity(home)
+        sendIntentKeepingBalExemption(home, requestCode = 1001)
+        onHideOverlayShield?.invoke()
     }
 
     fun openTargetInChrome(targetKey: String) {
@@ -290,7 +292,6 @@ class SocialLockController private constructor(context: Context) {
         scope.launch {
             repository.recordLockEvent(targetKey, LockEventType.OPENED_CHROME)
         }
-        onHideOverlayShield?.invoke()
 
         val uri = Uri.parse(url)
         val chromeIntent = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -299,15 +300,30 @@ class SocialLockController private constructor(context: Context) {
         }
         val canOpenChrome = chromeIntent.resolveActivity(appContext.packageManager) != null
         if (canOpenChrome) {
-            appContext.startActivity(chromeIntent)
+            sendIntentKeepingBalExemption(chromeIntent, requestCode = targetKey.hashCode())
         } else {
             val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (fallbackIntent.resolveActivity(appContext.packageManager) != null) {
-                appContext.startActivity(fallbackIntent)
+                sendIntentKeepingBalExemption(fallbackIntent, requestCode = targetKey.hashCode())
             }
         }
+        onHideOverlayShield?.invoke()
+    }
+
+    fun launchGateFromOverlay(
+        targetKey: String,
+        displayName: String,
+        mode: GateLaunchMode = GateLaunchMode.PROMPT,
+    ) {
+        launchGateActivity(
+            targetKey = targetKey,
+            displayName = displayName,
+            isYouTubeShortsOnly = false,
+            isFromChrome = false,
+            mode = mode,
+        )
     }
 
     private suspend fun reconcilePersistedLeaseLocked(nowMs: Long) {
@@ -426,21 +442,64 @@ class SocialLockController private constructor(context: Context) {
             isFromChrome = isFromChrome,
             mode = mode,
         )
-        if (Build.VERSION.SDK_INT >= 36) {
-            val options = ActivityOptions.makeBasic()
+        sendIntentKeepingBalExemption(intent, requestCode = targetKey.hashCode())
+    }
+
+    private fun sendIntentKeepingBalExemption(intent: Intent, requestCode: Int) {
+        val creatorBundle = when {
+            Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
                 .setPendingIntentCreatorBackgroundActivityStartMode(
                     ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS,
                 )
-            appContext.startActivity(intent, options.toBundle())
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            @Suppress("DEPRECATION")
-            val options = ActivityOptions.makeBasic()
-                .setPendingIntentCreatorBackgroundActivityStartMode(
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                .toBundle()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                @Suppress("DEPRECATION")
+                ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                    )
+                    .toBundle()
+            }
+            else -> null
+        }
+
+        val senderBundle = when {
+            Build.VERSION.SDK_INT >= 36 -> ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS,
                 )
-            appContext.startActivity(intent, options.toBundle())
-        } else {
-            appContext.startActivity(intent)
+                .toBundle()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                @Suppress("DEPRECATION")
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                    )
+                    .toBundle()
+            }
+            else -> null
+        }
+
+        val pi = PendingIntent.getActivity(
+            appContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            creatorBundle,
+        )
+        val sentViaPendingIntent = runCatching {
+            if (senderBundle != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pi.send(appContext, 0, null, null, null, null, senderBundle)
+            } else {
+                pi.send()
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!sentViaPendingIntent) {
+            runCatching {
+                appContext.startActivity(intent)
+            }
         }
     }
 
