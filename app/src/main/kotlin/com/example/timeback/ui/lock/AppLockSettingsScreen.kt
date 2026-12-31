@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,6 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -151,13 +155,26 @@ fun AppLockSettingsScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = HeroPineContainer,
+                    border = BorderStroke(0.85.dp, Color(0xFF1A4F56)),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .drawBehind {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF155C63).copy(alpha = 0.72f),
+                                            Color.Transparent,
+                                        ),
+                                        center = Offset(size.width * 0.88f, size.height * 0.14f),
+                                        radius = size.maxDimension * 0.85f,
+                                    ),
+                                )
+                            }
+                            .padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Row(
@@ -191,29 +208,61 @@ fun AppLockSettingsScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         BudgetProgressRing(
                             progress = ringProgress,
                             isOverBudget = remMin == 0L && config.enabled,
-                            centerTitle = remMin.toString(),
-                            centerSubtitle = "of ${capMin}m left",
-                            size = 114.dp,
+                            centerTitle = "${remMin} min",
+                            centerSubtitle = "/ ${capMin} min",
+                            size = 136.dp,
                             trackColor = HeroPineTrack,
                             activeColor = HeroPineRingActive,
                             titleColor = HeroPineOnContainer,
                             subtitleColor = HeroPineMuted,
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(HeroPineRingActive, CircleShape),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Time left",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = HeroPineMuted,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .background(HeroPineTrack, CircleShape),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Time spent",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = HeroPineMuted,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Shared by all locked apps · resets hourly\n${stats.interceptedTodayCount} stopped today · ${stats.chromeRedirectTodayCount} moved to Chrome",
+                            text = "Shared hourly pool · ${stats.interceptedTodayCount} stopped today",
                             style = MaterialTheme.typography.bodySmall,
                             color = HeroPineMuted,
                             textAlign = TextAlign.Center,
                         )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
                         Surface(
                             onClick = { showAppPickerDialog = true },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = HeroPineOnContainer,
                             contentColor = HeroPineContainer,
                             modifier = Modifier
@@ -221,7 +270,7 @@ fun AppLockSettingsScreen(
                                 .testTag("select_apps_to_lock_btn"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {

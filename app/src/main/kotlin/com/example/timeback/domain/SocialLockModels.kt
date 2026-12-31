@@ -51,14 +51,19 @@ data class SocialUsageInterval(
  */
 @Serializable
 data class ActiveSessionLease(
-    val packageName: String,
-    val startMs: Long,
+    val activePackageName: String,
+    val grantedAtMs: Long,
     val allocatedDurationMs: Long,
-    val maxEndMs: Long,
+    val consumedBeforeSegmentMs: Long = 0L,
+    val currentSegmentStartMs: Long? = null,
+    val expiresAtWallMs: Long,
     val lastHeartbeatMs: Long,
     val selectedMinutes: Int,
     val isYouTubeShortsOnly: Boolean = false,
-)
+) {
+    val isRunning: Boolean
+        get() = currentSegmentStartMs != null
+}
 
 data class SessionDurationOption(
     val requestedMinutes: Int,

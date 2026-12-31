@@ -2,7 +2,10 @@ package com.example.timeback.ui.lock
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -20,6 +23,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.timeback.data.AppPreferences
 import com.example.timeback.domain.RollingQuotaResult
 import com.example.timeback.lock.SocialLockController
@@ -35,6 +40,8 @@ import kotlinx.coroutines.withContext
 class AppLockGateActivity : ComponentActivity() {
 
     private var launchArgs by mutableStateOf<GateArgs?>(null)
+    private var fullScreenRequiredLock by mutableStateOf(false)
+    private var layoutGuardListener: View.OnLayoutChangeListener? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +49,11 @@ class AppLockGateActivity : ComponentActivity() {
         launchArgs = parseArgs(intent)
 
         val controller = SocialLockController.getInstance(applicationContext)
+        val guardListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            evaluateWindowSecurityState(controller)
+        }
+        layoutGuardListener = guardListener
+        window.decorView.addOnLayoutChangeListener(guardListener)
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -92,6 +104,7 @@ class AppLockGateActivity : ComponentActivity() {
                                 chromeGuardEnabled = chromeGuard,
                                 launchMode = args.mode,
                                 quota = currentQuota,
+                                fullScreenRequired = fullScreenRequiredLock,
                                 onOpenInChrome = {
                                     controller.openTargetInChrome(args.targetKey)
                                     finishAndRemoveTask()
@@ -131,13 +144,100 @@ class AppLockGateActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        SocialLockController.getInstance(applicationContext).onGateActivityShown()
+        evaluateWindowSecurityState(SocialLockController.getInstance(applicationContext))
+    }
+
+    override fun onPause() {
+        SocialLockController.getInstance(applicationContext).onGateActivityPaused()
+        super.onPause()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        evaluateWindowSecurityState(SocialLockController.getInstance(applicationContext))
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        evaluateWindowSecurityState(SocialLockController.getInstance(applicationContext))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        evaluateWindowSecurityState(SocialLockController.getInstance(applicationContext))
+    }
+
+    override fun onDestroy() {
+        layoutGuardListener?.let { listener ->
+            runCatching { window.decorView.removeOnLayoutChangeListener(listener) }
+        }
+        layoutGuardListener = null
+        SocialLockController.getInstance(applicationContext).onGateActivityPaused()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         launchArgs = parseArgs(intent)
+        evaluateWindowSecurityState(SocialLockController.getInstance(applicationContext))
+    }
+
+    private fun evaluateWindowSecurityState(controller: SocialLockController) {
+        if (isFullScreenWindow()) {
+            fullScreenRequiredLock = false
+            controller.onGateActivityShown(isFullScreen = true)
+        } else {
+            fullScreenRequiredLock = true
+            val args = launchArgs
+            controller.onGateWindowCompromised(
+                targetKey = args?.targetKey.orEmpty(),
+                displayName = args?.displayName ?: "Social App",
+            )
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    finishAndRemoveTask()
+                }
+            }
+        }
+    }
+
+    private fun isFullScreenWindow(): Boolean {
+        if (isInMultiWindowMode || isInPictureInPictureMode) {
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val current = windowManager.currentWindowMetrics.bounds
+            val max = windowManager.maximumWindowMetrics.bounds
+            val maxArea = max.width().toLong() * max.height().toLong()
+            val currentArea = current.width().toLong() * current.height().toLong()
+            if (maxArea > 0L && currentArea * 100L < maxArea * 85L) {
+                return false
+            }
+            return true
+        }
+
+        val decor = window?.decorView ?: return true
+        if (decor.width <= 0 || decor.height <= 0) return true
+        val dm = resources.displayMetrics
+        val maxWidth = dm.widthPixels.toLong()
+        val maxHeight = dm.heightPixels.toLong()
+        if (maxWidth > 0L && decor.width.toLong() * 100L < maxWidth * 85L) {
+            return false
+        }
+        val imeVisible = ViewCompat.getRootWindowInsets(decor)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (!imeVisible && maxHeight > 0L) {
+            val currentArea = decor.width.toLong() * decor.height.toLong()
+            val maxArea = maxWidth * maxHeight
+            if (currentArea * 100L < maxArea * 85L) {
+                return false
+            }
+        }
+        return true
     }
 
     private data class GateArgs(
@@ -179,8 +279,7 @@ class AppLockGateActivity : ComponentActivity() {
         ): Intent {
             return Intent(context, AppLockGateActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK
                 putExtra(EXTRA_TARGET_KEY, targetKey)
                 putExtra(EXTRA_DISPLAY_NAME, displayName)
                 putExtra(EXTRA_YT_SHORTS, isYouTubeShortsOnly)

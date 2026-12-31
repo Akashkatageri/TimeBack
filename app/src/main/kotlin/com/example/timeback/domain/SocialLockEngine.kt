@@ -7,6 +7,7 @@ package com.example.timeback.domain
 object SocialLockEngine {
 
     const val ROLLING_WINDOW_MS = TimeFormatting.MILLIS_PER_HOUR
+    const val PASS_EXPIRATION_WINDOW_MS = TimeFormatting.MILLIS_PER_HOUR
 
     /**
      * Merges overlapping or adjacent usage intervals inside [windowStartMs, nowMs] so
@@ -58,15 +59,16 @@ object SocialLockEngine {
 
         val allIntervals = buildList {
             addAll(persistedIntervals)
-            if (activeLease != null && activeLease.startMs < nowMs) {
-                val activeEnd = minOf(nowMs, activeLease.maxEndMs)
-                if (activeEnd > activeLease.startMs) {
+            val segStart = activeLease?.currentSegmentStartMs
+            if (activeLease != null && segStart != null && segStart < nowMs) {
+                val segEnd = segmentEndMs(activeLease, segStart, nowMs)
+                if (segEnd > segStart) {
                     add(
                         SocialUsageInterval(
-                            id = "active_lease_${activeLease.packageName}_${activeLease.startMs}",
-                            packageName = activeLease.packageName,
-                            startMs = activeLease.startMs,
-                            endMs = activeEnd,
+                            id = "active_lease_${activeLease.activePackageName}_$segStart",
+                            packageName = activeLease.activePackageName,
+                            startMs = segStart,
+                            endMs = segEnd,
                         )
                     )
                 }
@@ -162,32 +164,166 @@ object SocialLockEngine {
         return options
     }
 
+    fun startNewLease(
+        activePackageName: String,
+        allocatedDurationMs: Long,
+        selectedMinutes: Int,
+        nowMs: Long,
+        isYouTubeShortsOnly: Boolean = false,
+    ): ActiveSessionLease {
+        return ActiveSessionLease(
+            activePackageName = activePackageName,
+            grantedAtMs = nowMs,
+            allocatedDurationMs = allocatedDurationMs.coerceAtLeast(0L),
+            consumedBeforeSegmentMs = 0L,
+            currentSegmentStartMs = nowMs,
+            expiresAtWallMs = nowMs + PASS_EXPIRATION_WINDOW_MS,
+            lastHeartbeatMs = nowMs,
+            selectedMinutes = selectedMinutes,
+            isYouTubeShortsOnly = isYouTubeShortsOnly,
+        )
+    }
+
+    /**
+     * Returns the wall-clock timestamp when the current active foreground segment must stop,
+     * or null if the pass is currently paused.
+     */
+    fun currentSegmentMaxEndMs(lease: ActiveSessionLease): Long? {
+        val segStart = lease.currentSegmentStartMs ?: return null
+        val remainingAtSegStart = (lease.allocatedDurationMs - lease.consumedBeforeSegmentMs).coerceAtLeast(0L)
+        return minOf(segStart + remainingAtSegStart, lease.expiresAtWallMs)
+    }
+
+    /**
+     * Returns total active milliseconds consumed across completed segments plus any running segment.
+     */
+    fun totalConsumedMs(lease: ActiveSessionLease, nowMs: Long): Long {
+        val base = lease.consumedBeforeSegmentMs.coerceAtLeast(0L)
+        val segStart = lease.currentSegmentStartMs ?: return base.coerceAtMost(lease.allocatedDurationMs)
+        val segEnd = segmentEndMs(lease, segStart, nowMs)
+        return (base + (segEnd - segStart)).coerceAtMost(lease.allocatedDurationMs)
+    }
+
+    /**
+     * Returns active pass milliseconds left at [nowMs], or 0 when exhausted or past [expiresAtWallMs].
+     */
+    fun remainingLeaseMs(lease: ActiveSessionLease, nowMs: Long): Long {
+        if (nowMs >= lease.expiresAtWallMs) return 0L
+        val consumed = totalConsumedMs(lease, nowMs)
+        return (lease.allocatedDurationMs - consumed).coerceAtLeast(0L)
+    }
+
+    /**
+     * Commits any active foreground slice up to [nowMs] and pauses the shared pass with leftover
+     * active time preserved, returning null for the updated lease once exhausted or past 60 min.
+     */
+    fun pauseLease(
+        lease: ActiveSessionLease,
+        nowMs: Long,
+    ): Pair<ActiveSessionLease?, SocialUsageInterval?> {
+        val segStart = lease.currentSegmentStartMs
+        var slice: SocialUsageInterval? = null
+        val newConsumed = if (segStart != null) {
+            val segEnd = segmentEndMs(lease, segStart, nowMs)
+            if (segEnd > segStart) {
+                slice = SocialUsageInterval(
+                    id = "lease_${lease.activePackageName}_$segStart",
+                    packageName = lease.activePackageName,
+                    startMs = segStart,
+                    endMs = segEnd,
+                )
+            }
+            (lease.consumedBeforeSegmentMs + (segEnd - segStart)).coerceAtMost(lease.allocatedDurationMs)
+        } else {
+            lease.consumedBeforeSegmentMs.coerceAtMost(lease.allocatedDurationMs)
+        }
+
+        val remaining = (lease.allocatedDurationMs - newConsumed).coerceAtLeast(0L)
+        if (remaining <= 0L || nowMs >= lease.expiresAtWallMs) {
+            return null to slice
+        }
+
+        val paused = lease.copy(
+            consumedBeforeSegmentMs = newConsumed,
+            currentSegmentStartMs = null,
+            lastHeartbeatMs = maxOf(lease.lastHeartbeatMs, nowMs),
+        )
+        return paused to slice
+    }
+
+    /**
+     * Resumes a paused pass (or transfers a running pass when switching between locked apps),
+     * committing the outgoing app slice first and bounding leftover time by [rollingQuotaRemainingMs].
+     */
+    fun resumeOrSwitchLease(
+        lease: ActiveSessionLease,
+        activePackageName: String,
+        rollingQuotaRemainingMs: Long,
+        nowMs: Long,
+        isYouTubeShortsOnly: Boolean = lease.isYouTubeShortsOnly,
+    ): Pair<ActiveSessionLease?, SocialUsageInterval?> {
+        if (nowMs >= lease.expiresAtWallMs) {
+            val (_, slice) = pauseLease(lease, nowMs)
+            return null to slice
+        }
+
+        val segStart = lease.currentSegmentStartMs
+        if (segStart != null && lease.activePackageName == activePackageName) {
+            val remaining = remainingLeaseMs(lease, nowMs)
+            if (remaining <= 0L) {
+                val (_, slice) = pauseLease(lease, nowMs)
+                return null to slice
+            }
+            return lease.copy(lastHeartbeatMs = maxOf(lease.lastHeartbeatMs, nowMs)) to null
+        }
+
+        val (pausedOrNull, slice) = pauseLease(lease, nowMs)
+        if (pausedOrNull == null) return null to slice
+
+        val remainingAfterPause = (pausedOrNull.allocatedDurationMs - pausedOrNull.consumedBeforeSegmentMs)
+            .coerceAtLeast(0L)
+        val boundedRemaining = minOf(remainingAfterPause, rollingQuotaRemainingMs.coerceAtLeast(0L))
+        if (boundedRemaining <= 0L) {
+            return null to slice
+        }
+
+        val resumed = pausedOrNull.copy(
+            activePackageName = activePackageName,
+            allocatedDurationMs = pausedOrNull.consumedBeforeSegmentMs + boundedRemaining,
+            currentSegmentStartMs = nowMs,
+            lastHeartbeatMs = nowMs,
+            isYouTubeShortsOnly = isYouTubeShortsOnly,
+        )
+        return resumed to slice
+    }
+
     /**
      * Reconciles a persisted [ActiveSessionLease] when Timeback restarts after an OS kill or reboot.
-     * Bounds end time to [maxEndMs] so an expired session never grants extra minutes.
+     * Commits any interrupted running segment bounded by budget and [expiresAtWallMs], and returns
+     * the surviving paused lease (or null if expired/exhausted) plus the active interval to persist.
      */
     fun reconcileInterruptedLease(
         lease: ActiveSessionLease,
         nowMs: Long,
-    ): Pair<SocialUsageInterval?, Boolean> {
-        val safeEndMs = maxOf(lease.startMs, minOf(nowMs, lease.maxEndMs))
-        val slice = if (safeEndMs > lease.startMs) {
-            SocialUsageInterval(
-                id = "lease_${lease.packageName}_${lease.startMs}",
-                packageName = lease.packageName,
-                startMs = lease.startMs,
-                endMs = safeEndMs,
-            )
-        } else null
-        val hasExpired = nowMs >= lease.maxEndMs
-        return slice to hasExpired
+    ): Pair<ActiveSessionLease?, SocialUsageInterval?> {
+        return pauseLease(lease, nowMs)
+    }
+
+    private fun segmentEndMs(
+        lease: ActiveSessionLease,
+        segStart: Long,
+        nowMs: Long,
+    ): Long {
+        val remainingAtSegStart = (lease.allocatedDurationMs - lease.consumedBeforeSegmentMs).coerceAtLeast(0L)
+        val maxEnd = minOf(segStart + remainingAtSegStart, lease.expiresAtWallMs)
+        return maxOf(segStart, minOf(nowMs, maxEnd))
     }
 
     const val DEFAULT_LAUNCH_GRACE_MS = 5_000L
 
     /**
      * Keeps a newly unlocked session lease alive during the short transition window right after
-     * tapping "Open", so transient launcher/activity finishes don't kill the pass before the
+     * tapping "Open", so transient launcher/activity finishes don't pause the pass before the
      * target app settles in the foreground.
      */
     fun shouldPreserveLeaseDuringLaunchTransition(
@@ -195,7 +331,8 @@ object SocialLockEngine {
         nowMs: Long,
         graceMs: Long = DEFAULT_LAUNCH_GRACE_MS,
     ): Boolean {
-        val elapsed = nowMs - lease.startMs
+        if (lease.consumedBeforeSegmentMs > 0L) return false
+        val elapsed = nowMs - lease.grantedAtMs
         return elapsed in 0L until graceMs
     }
 

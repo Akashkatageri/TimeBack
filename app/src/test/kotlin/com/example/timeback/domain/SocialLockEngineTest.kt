@@ -75,43 +75,168 @@ class SocialLockEngineTest {
     @Test
     fun reconcileInterruptedLeaseBoundsElapsedTimeToMaxEnd() {
         val start = 10_000_000L
-        val lease = ActiveSessionLease(
-            packageName = "com.instagram.android",
-            startMs = start,
+        val lease = SocialLockEngine.startNewLease(
+            activePackageName = "com.instagram.android",
             allocatedDurationMs = 5L * 60_000L,
-            maxEndMs = start + 5L * 60_000L,
-            lastHeartbeatMs = start + 120_000L,
             selectedMinutes = 5,
+            nowMs = start,
         )
 
-        val (sliceAfterKill, expired) = SocialLockEngine.reconcileInterruptedLease(
+        // Killed mid-session at +2m -> saves 2m slice and pauses leftover 3m
+        val (midPaused, midSlice) = SocialLockEngine.reconcileInterruptedLease(
+            lease = lease,
+            nowMs = start + 2L * 60_000L,
+        )
+        assertNotNull(midSlice)
+        assertEquals(2L * 60_000L, midSlice?.durationMs)
+        assertNotNull(midPaused)
+        assertEquals(null, midPaused?.currentSegmentStartMs)
+        assertEquals(3L * 60_000L, SocialLockEngine.remainingLeaseMs(midPaused!!, start + 10L * 60_000L))
+
+        // Killed and recovered long after allocated 5m -> bounds to 5m slice and clears lease
+        val (afterKillPaused, sliceAfterKill) = SocialLockEngine.reconcileInterruptedLease(
             lease = lease,
             nowMs = start + 45L * 60_000L,
         )
         assertNotNull(sliceAfterKill)
         assertEquals(5L * 60_000L, sliceAfterKill?.durationMs)
-        assertTrue(expired)
+        assertEquals(null, afterKillPaused)
     }
 
     @Test
     fun launchTransitionGracePreservesBrandNewLeaseOnlyDuringLaunchWindow() {
         val start = 20_000_000L
-        val lease = ActiveSessionLease(
-            packageName = "com.instagram.android",
-            startMs = start,
+        val lease = SocialLockEngine.startNewLease(
+            activePackageName = "com.instagram.android",
             allocatedDurationMs = 5L * 60_000L,
-            maxEndMs = start + 5L * 60_000L,
-            lastHeartbeatMs = start,
             selectedMinutes = 5,
+            nowMs = start,
         )
 
         // Immediately after unlock (launcher / finish transition): preserve lease
         assertTrue(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 500L))
         assertTrue(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 4_999L))
 
-        // After launch settles (>= 5s), leaving the app ends the lease normally
+        // After launch settles (>= 5s), leaving the app pauses cleanly right away
         assertFalse(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 5_000L))
         assertFalse(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(lease, start + 20_000L))
+
+        // Once already paused & resumed, no second launch grace applies
+        val (paused, _) = SocialLockEngine.pauseLease(lease, start + 10_000L)
+        val (resumed, _) = SocialLockEngine.resumeOrSwitchLease(
+            lease = paused!!,
+            activePackageName = "com.instagram.android",
+            rollingQuotaRemainingMs = 10L * 60_000L,
+            nowMs = start + 15_000L,
+        )
+        assertFalse(SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(resumed!!, start + 15_500L))
+    }
+
+    @Test
+    fun pauseAndResumePreservesLeftoverActiveTimeAcrossAllLockedApps() {
+        val t0 = 30_000_000L
+        val lease = SocialLockEngine.startNewLease(
+            activePackageName = "com.instagram.android",
+            allocatedDurationMs = 2L * 60_000L,
+            selectedMinutes = 2,
+            nowMs = t0,
+        )
+
+        // Accidental close after 30s active usage pauses with 90s left
+        val (paused1, slice1) = SocialLockEngine.pauseLease(lease, t0 + 30_000L)
+        assertNotNull(paused1)
+        assertNotNull(slice1)
+        assertEquals("com.instagram.android", slice1?.packageName)
+        assertEquals(30_000L, slice1?.durationMs)
+        assertEquals(90_000L, SocialLockEngine.remainingLeaseMs(paused1!!, t0 + 30_000L))
+
+        // Staying outside locked apps for 15 minutes does NOT burn any pass time or rolling quota
+        val tReopen = t0 + 15L * 60_000L
+        assertEquals(90_000L, SocialLockEngine.remainingLeaseMs(paused1, tReopen))
+        val quotaWhilePaused = SocialLockEngine.computeRollingQuota(
+            persistedIntervals = listOf(slice1!!),
+            activeLease = paused1,
+            hourlyCapMinutes = 10,
+            nowMs = tReopen,
+        )
+        assertEquals(30_000L, quotaWhilePaused.usedMs)
+        assertEquals(570_000L, quotaWhilePaused.remainingMs)
+
+        // Re-opening ANY locked app (YouTube) resumes leftover 90s cleanly
+        val (resumedYouTube, outgoing) = SocialLockEngine.resumeOrSwitchLease(
+            lease = paused1,
+            activePackageName = "com.google.android.youtube",
+            rollingQuotaRemainingMs = quotaWhilePaused.remainingMs,
+            nowMs = tReopen,
+        )
+        assertEquals(null, outgoing)
+        assertNotNull(resumedYouTube)
+        assertEquals("com.google.android.youtube", resumedYouTube?.activePackageName)
+        assertEquals(90_000L, SocialLockEngine.remainingLeaseMs(resumedYouTube!!, tReopen))
+
+        // Using 45s on YouTube and pausing leaves 45s; finishing final 45s clears lease
+        val (paused2, slice2) = SocialLockEngine.pauseLease(resumedYouTube, tReopen + 45_000L)
+        assertEquals(45_000L, slice2?.durationMs)
+        assertEquals(45_000L, SocialLockEngine.remainingLeaseMs(paused2!!, tReopen + 50_000L))
+
+        val (resumedAgain, _) = SocialLockEngine.resumeOrSwitchLease(
+            lease = paused2,
+            activePackageName = "com.instagram.android",
+            rollingQuotaRemainingMs = 500_000L,
+            nowMs = tReopen + 55_000L,
+        )
+        assertEquals(0L, SocialLockEngine.remainingLeaseMs(resumedAgain!!, tReopen + 100_000L))
+        val (afterFinish, finalSlice) = SocialLockEngine.pauseLease(resumedAgain, tReopen + 120_000L)
+        assertEquals(null, afterFinish)
+        assertEquals(45_000L, finalSlice?.durationMs)
+    }
+
+    @Test
+    fun pausedPassExpiresAfterSixtyMinuteSafetyWindow() {
+        val t0 = 40_000_000L
+        val lease = SocialLockEngine.startNewLease(
+            activePackageName = "com.instagram.android",
+            allocatedDurationMs = 5L * 60_000L,
+            selectedMinutes = 5,
+            nowMs = t0,
+        )
+        val (paused, _) = SocialLockEngine.pauseLease(lease, t0 + 60_000L)
+        assertNotNull(paused)
+        assertEquals(4L * 60_000L, SocialLockEngine.remainingLeaseMs(paused!!, t0 + 59L * 60_000L))
+
+        // Once 60 minutes elapse since grant, leftover pass resets so old unlocks can't skip later locks
+        assertEquals(0L, SocialLockEngine.remainingLeaseMs(paused, t0 + 60L * 60_000L))
+        val (resumedAfterHour, _) = SocialLockEngine.resumeOrSwitchLease(
+            lease = paused,
+            activePackageName = "com.instagram.android",
+            rollingQuotaRemainingMs = 10L * 60_000L,
+            nowMs = t0 + 60L * 60_000L,
+        )
+        assertEquals(null, resumedAfterHour)
+    }
+
+    @Test
+    fun switchingDirectlyBetweenLockedAppsCommitsOutgoingSliceAndKeepsSharedTimer() {
+        val t0 = 50_000_000L
+        val lease = SocialLockEngine.startNewLease(
+            activePackageName = "com.google.android.youtube",
+            allocatedDurationMs = 5L * 60_000L,
+            selectedMinutes = 5,
+            nowMs = t0,
+        )
+
+        val (switched, outgoingSlice) = SocialLockEngine.resumeOrSwitchLease(
+            lease = lease,
+            activePackageName = "com.instagram.android",
+            rollingQuotaRemainingMs = 10L * 60_000L,
+            nowMs = t0 + 90_000L,
+        )
+        assertNotNull(outgoingSlice)
+        assertEquals("com.google.android.youtube", outgoingSlice?.packageName)
+        assertEquals(90_000L, outgoingSlice?.durationMs)
+        assertNotNull(switched)
+        assertEquals("com.instagram.android", switched?.activePackageName)
+        assertEquals(210_000L, SocialLockEngine.remainingLeaseMs(switched!!, t0 + 90_000L))
     }
 
     @Test

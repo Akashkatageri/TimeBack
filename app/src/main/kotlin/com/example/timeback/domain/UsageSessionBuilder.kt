@@ -98,7 +98,8 @@ object UsageSessionBuilder {
                     }
                 }
                 RawEventType.ACTIVITY_PAUSED,
-                RawEventType.ACTIVITY_STOPPED -> {
+                RawEventType.ACTIVITY_STOPPED,
+                RawEventType.ACTIVITY_DESTROYED -> {
                     if (event.className.isBlank()) {
                         resumedStack.removeAll { it.packageName == event.packageName }
                     } else {

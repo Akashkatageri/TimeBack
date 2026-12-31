@@ -87,6 +87,7 @@ class AndroidUsageSource(private val context: Context) : UsageSource {
             UsageEvents.Event.ACTIVITY_RESUMED -> RawEventType.ACTIVITY_RESUMED
             UsageEvents.Event.ACTIVITY_PAUSED -> RawEventType.ACTIVITY_PAUSED
             UsageEvents.Event.ACTIVITY_STOPPED -> RawEventType.ACTIVITY_STOPPED
+            EVENT_ACTIVITY_DESTROYED -> RawEventType.ACTIVITY_DESTROYED
             UsageEvents.Event.SCREEN_INTERACTIVE -> RawEventType.SCREEN_INTERACTIVE
             UsageEvents.Event.SCREEN_NON_INTERACTIVE -> RawEventType.SCREEN_NON_INTERACTIVE
             UsageEvents.Event.KEYGUARD_SHOWN -> RawEventType.KEYGUARD_SHOWN
@@ -171,5 +172,10 @@ class AndroidUsageSource(private val context: Context) : UsageSource {
 
     private fun fallbackName(packageName: String): String {
         return packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+    }
+
+    private companion object {
+        // Framework UsageEvents.Event.ACTIVITY_DESTROYED constant (24) omitted from public SDK stubs.
+        const val EVENT_ACTIVITY_DESTROYED = 24
     }
 }

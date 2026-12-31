@@ -52,7 +52,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -377,18 +380,41 @@ fun TodayScreen(
 
             // Hourly Chart
             item {
+                val peakBucket = activeSummary.hourlyBuckets.maxByOrNull { it.totalMs }
+                    ?.takeIf { it.totalMs > 0L }
                 TimebackCard {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = when (uiState.homePeriod) {
-                                HomePeriod.TODAY -> "Hourly breakdown"
-                                HomePeriod.WEEK -> "Hourly rhythm (week total)"
-                                HomePeriod.MONTH -> "Hourly rhythm (month total)"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = when (uiState.homePeriod) {
+                                    HomePeriod.TODAY -> "Hourly breakdown"
+                                    HomePeriod.WEEK -> "Hourly rhythm (week total)"
+                                    HomePeriod.MONTH -> "Hourly rhythm (month total)"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            ) {
+                                Text(
+                                    text = if (peakBucket != null) {
+                                        "Peak ${TimeFormatting.formatHourWindow(peakBucket.hour).substringBefore(" to ")} · ${TimeFormatting.formatDurationFromMs(peakBucket.totalMs)}"
+                                    } else {
+                                        "Tap a bar"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
                         HourlyUsageChart(
                             buckets = activeSummary.hourlyBuckets,
                             selectedHour = inspectedHour,
@@ -521,13 +547,19 @@ fun TodayScreen(
     }
 
     // Hour inspection modal bottom sheet
-    inspectedHour?.let { hour ->
-        val inspectVisits = remember(uiState.allVisits, uiState.todayDate, hour, uiState.homePeriod) {
-            when (uiState.homePeriod) {
+    inspectedHour?.let { startHour ->
+        val secondHour = (startHour + 1).coerceAtMost(23)
+        val inspectVisits = remember(uiState.allVisits, uiState.todayDate, startHour, uiState.homePeriod) {
+            val raw = when (uiState.homePeriod) {
                 HomePeriod.TODAY -> UsageAggregator.visitsForHour(
                     visits = uiState.allVisits,
                     date = uiState.todayDate,
-                    hour = hour,
+                    hour = startHour,
+                    clock = uiState.clock,
+                ) + UsageAggregator.visitsForHour(
+                    visits = uiState.allVisits,
+                    date = uiState.todayDate,
+                    hour = secondHour,
                     clock = uiState.clock,
                 )
                 HomePeriod.WEEK, HomePeriod.MONTH -> {
@@ -537,12 +569,17 @@ fun TodayScreen(
                     val combined = mutableListOf<Pair<EffectiveVisit, Long>>()
                     var cursor = periodStart
                     while (!cursor.isAfter(endCap)) {
-                        combined.addAll(UsageAggregator.visitsForHour(uiState.allVisits, cursor, hour, uiState.clock))
+                        combined.addAll(UsageAggregator.visitsForHour(uiState.allVisits, cursor, startHour, uiState.clock))
+                        combined.addAll(UsageAggregator.visitsForHour(uiState.allVisits, cursor, secondHour, uiState.clock))
                         cursor = cursor.plusDays(1)
                     }
-                    combined.sortedByDescending { it.first.startMs }
+                    combined
                 }
             }
+            raw.groupBy { it.first.id }
+                .values
+                .map { group -> group.first().first to group.sumOf { it.second } }
+                .sortedByDescending { it.first.startMs }
         }
 
         ModalBottomSheet(onDismissRequest = { inspectedHour = null }) {
@@ -552,8 +589,9 @@ fun TodayScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                val windowTitle = "${TimeFormatting.formatHourWindow(startHour).substringBefore(" to ")} – ${TimeFormatting.formatHourWindow(secondHour).substringAfter(" to ")}"
                 Text(
-                    text = "Sessions during ${TimeFormatting.formatHourWindow(hour)}",
+                    text = "Sessions · $windowTitle",
                     style = MaterialTheme.typography.titleLarge,
                 )
                 if (inspectVisits.isEmpty()) {
@@ -683,10 +721,23 @@ private fun HeroDistractionCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
         color = HeroPineContainer,
+        border = BorderStroke(0.85.dp, Color(0xFF1A4F56)),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFF155C63).copy(alpha = 0.72f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.88f, size.height * 0.14f),
+                            radius = size.maxDimension * 0.85f,
+                        ),
+                    )
+                }
                 .padding(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

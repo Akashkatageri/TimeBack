@@ -13,7 +13,7 @@ data class SocialAppPreset(
  */
 object SocialLockPolicy {
 
-    const val MINDFUL_WAIT_SECONDS = 10
+    const val MINDFUL_WAIT_SECONDS = 0
     const val SELF_PACKAGE_NAME = "com.example.timeback"
 
     val CHALLENGE_SENTENCES: List<String> = listOf(

@@ -230,6 +230,7 @@ fun AppLockGateScreen(
     onOpenInChrome: () -> Unit,
     onLeaveToHome: () -> Unit,
     onConfirmUnlock: (requestedMinutes: Int) -> Unit,
+    fullScreenRequired: Boolean = false,
     mindfulWaitSeconds: Int = SocialLockPolicy.MINDFUL_WAIT_SECONDS,
     challengeSentence: String = remember(targetKey, launchMode) {
         SocialLockPolicy.pickChallengeSentence()
@@ -313,6 +314,30 @@ fun AppLockGateScreen(
 
             Spacer(modifier = Modifier.height(if (compactForInput) 12.dp else 18.dp))
 
+            if (fullScreenRequired) {
+                Text(
+                    text = "Full screen required to unlock",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("gate_fullscreen_required"),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Floating windows, split screen, and Picture-in-Picture cannot be used to bypass $displayName.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                OutlinedButton(
+                    onClick = onLeaveToHome,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 14.dp),
+                ) {
+                    Text("Leave & stay focused")
+                }
+            } else {
             when (step) {
                 GateUiStep.INTERVENTION_PROMPT -> {
                     Text(
@@ -490,7 +515,7 @@ fun AppLockGateScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    text = "$displayName will close automatically when this timer or your ${quota.capMinutes} min/hr pool hits 0.",
+                                    text = "Applies to all locked apps, counts active use only, and pauses when you leave.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -592,6 +617,7 @@ fun AppLockGateScreen(
                         Text("Back to Home")
                     }
                 }
+            }
             }
         }
     }

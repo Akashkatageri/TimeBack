@@ -57,6 +57,12 @@ class SocialLockController private constructor(context: Context) {
     private var lastInterceptAtMs: Long = 0L
 
     @Volatile
+    private var lastTimeUpAtMs: Long = 0L
+
+    @Volatile
+    private var isGateForegroundFullScreen: Boolean = false
+
+    @Volatile
     var onShowOverlayShield: ((appName: String, message: String, targetKey: String) -> Unit)? = null
 
     @Volatile
@@ -64,9 +70,6 @@ class SocialLockController private constructor(context: Context) {
 
     @Volatile
     var onEjectForeground: (() -> Unit)? = null
-
-    @Volatile
-    var onLeaseGranted: ((packageName: String) -> Unit)? = null
 
     private val ignoredSystemPackages = setOf(
         "com.android.systemui",
@@ -91,16 +94,13 @@ class SocialLockController private constructor(context: Context) {
     }
 
     /**
-     * Evaluates a newly resumed foreground package observed by [AppLockMonitorService].
+     * Evaluates all currently visible packages (fullscreen, split-screen, multi-resume floating
+     * windows, and PiP windows) reported by [AppLockMonitorService].
      */
-    fun onForegroundPackageObserved(packageName: String) {
-        if (packageName.isBlank()) return
-        if (packageName == SocialLockPolicy.SELF_PACKAGE_NAME) {
-            onHideOverlayShield?.invoke()
-            return
-        }
-        if (packageName in ignoredSystemPackages) return
-
+    fun evaluateVisiblePackages(
+        visiblePackages: List<String>,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
         val settings = preferences.current()
         val config = settings.toSocialLockConfig()
         if (!config.enabled) {
@@ -108,18 +108,41 @@ class SocialLockController private constructor(context: Context) {
             return
         }
 
+        val lockedTargets = visiblePackages
+            .filter { it.isNotBlank() && it !in ignoredSystemPackages && it != SocialLockPolicy.SELF_PACKAGE_NAME }
+            .mapNotNull { resolveTarget(it, config) }
+        val selfVisible = SocialLockPolicy.SELF_PACKAGE_NAME in visiblePackages
+
+        // Fast-path when nothing locked is visible and there is no running or expired lease
+        val existingLease = settings.activeSessionLease
+        val inTimeUpWindow = (nowMs - lastTimeUpAtMs) < 3_000L
+        if (lockedTargets.isEmpty() &&
+            (existingLease == null || (!existingLease.isRunning && nowMs < existingLease.expiresAtWallMs))
+        ) {
+            if (!inTimeUpWindow && (!selfVisible || !isGateForegroundFullScreen)) {
+                onHideOverlayShield?.invoke()
+            }
+            if (!selfVisible && !inTimeUpWindow) {
+                lastInterceptKey = null
+            }
+            return
+        }
+
         scope.launch {
-            handleEvaluatedForeground(packageName = packageName)
+            handleEvaluatedVisibleTargets(
+                lockedTargets = lockedTargets,
+                selfVisible = selfVisible,
+                hourlyCapMinutes = config.hourlyCapMinutes,
+                nowMs = nowMs,
+            )
         }
     }
 
-    private suspend fun handleEvaluatedForeground(packageName: String) {
-        val nowMs = System.currentTimeMillis()
-        val settings = preferences.current()
-        val config = settings.toSocialLockConfig()
-
-        // Identify whether the active app is restricted
-        val target: EvaluatedTarget? = when {
+    private fun resolveTarget(
+        packageName: String,
+        config: com.example.timeback.domain.SocialLockConfig,
+    ): EvaluatedTarget? {
+        return when {
             SocialLockPolicy.isPermanentlyExcluded(packageName) -> null
             SocialLockPolicy.isYouTubePackage(packageName) -> {
                 if (config.youtubeLockMode != YouTubeLockMode.OFF) {
@@ -138,78 +161,175 @@ class SocialLockController private constructor(context: Context) {
             )
             else -> null
         }
+    }
 
-        leaseMutex.withLock {
+    private suspend fun handleEvaluatedVisibleTargets(
+        lockedTargets: List<EvaluatedTarget>,
+        selfVisible: Boolean,
+        hourlyCapMinutes: Int,
+        nowMs: Long,
+    ) {
+        val timeUpTarget: EvaluatedTarget? = leaseMutex.withLock {
             reconcilePersistedLeaseLocked(nowMs)
             val currentLease = preferences.current().activeSessionLease
 
-            if (target == null) {
-                // Leaving a restricted app cleanly terminates the active pass so re-opening
-                // requires typing the challenge again, except during the initial 5s launch grace window.
-                if (currentLease != null && !SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(currentLease, nowMs)) {
-                    endActiveLeaseLocked(nowMs, expired = false)
+            if (lockedTargets.isEmpty()) {
+                val inTimeUpWindow = (nowMs - lastTimeUpAtMs) < 3_000L
+                if (!selfVisible && !inTimeUpWindow) {
+                    lastInterceptKey = null
                 }
-                return
-            }
-
-            if (currentLease != null && currentLease.packageName == target.targetKey && nowMs < currentLease.maxEndMs) {
-                val updated = currentLease.copy(lastHeartbeatMs = nowMs)
-                preferences.saveActiveLease(updated)
-                ensureCountdownRunningLocked(updated, target.displayName, isYouTubeShortsOnly = false, isFromChrome = false)
-                return
-            }
-
-            if (currentLease != null && currentLease.packageName != target.targetKey) {
-                if (SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(currentLease, nowMs)) {
-                    return
+                if (currentLease != null &&
+                    currentLease.isRunning &&
+                    !SocialLockEngine.shouldPreserveLeaseDuringLaunchTransition(currentLease, nowMs)
+                ) {
+                    pauseActiveLeaseLocked(nowMs)
                 }
-                endActiveLeaseLocked(nowMs, expired = false)
+                if (!inTimeUpWindow && (!selfVisible || !isGateForegroundFullScreen)) {
+                    onHideOverlayShield?.invoke()
+                }
+                return@withLock null
             }
 
-            // Debounce rapid duplicate callbacks on the same app transition
-            if (lastInterceptKey == target.targetKey && (nowMs - lastInterceptAtMs) < 1_200L) {
-                return
+            // Keep active slice attribution stable if multiple locked apps are open side-by-side
+            val primaryTarget = lockedTargets.firstOrNull { it.targetKey == currentLease?.activePackageName }
+                ?: lockedTargets.first()
+
+            if (currentLease != null) {
+                val remainingMs = SocialLockEngine.remainingLeaseMs(currentLease, nowMs)
+                if (remainingMs > 0L) {
+                    if (currentLease.isRunning && currentLease.activePackageName == primaryTarget.targetKey) {
+                        val refreshed = if ((nowMs - currentLease.lastHeartbeatMs) >= 10_000L) {
+                            currentLease.copy(lastHeartbeatMs = nowMs).also { preferences.saveActiveLease(it) }
+                        } else {
+                            currentLease
+                        }
+                        startCountdownLocked(refreshed, primaryTarget.displayName, isYouTubeShortsOnly = false, isFromChrome = false)
+                        onHideOverlayShield?.invoke()
+                        return@withLock null
+                    }
+
+                    val quota = computeCurrentQuotaLocked(nowMs, hourlyCapMinutes)
+                    val (resumed, outgoingSlice) = SocialLockEngine.resumeOrSwitchLease(
+                        lease = currentLease,
+                        activePackageName = primaryTarget.targetKey,
+                        rollingQuotaRemainingMs = quota.remainingMs,
+                        nowMs = nowMs,
+                    )
+                    if (outgoingSlice != null) {
+                        repository.recordLockWindow(outgoingSlice)
+                    }
+                    if (resumed != null) {
+                        preferences.saveActiveLease(resumed)
+                        lastInterceptKey = null
+                        lastInterceptAtMs = 0L
+                        startCountdownLocked(
+                            lease = resumed,
+                            displayName = primaryTarget.displayName,
+                            isYouTubeShortsOnly = false,
+                            isFromChrome = false,
+                            restart = true,
+                        )
+                        onHideOverlayShield?.invoke()
+                        return@withLock null
+                    } else {
+                        preferences.saveActiveLease(null)
+                        cancelCountdownLocked()
+                    }
+                } else if (currentLease.isRunning) {
+                    val nowTs = System.currentTimeMillis()
+                    expireActiveLeaseLocked(nowMs, recordAutoCloseEvent = true)
+                    lastInterceptKey = primaryTarget.targetKey
+                    lastInterceptAtMs = nowTs + 1_500L
+                    lastTimeUpAtMs = nowTs
+                    return@withLock primaryTarget
+                } else {
+                    expireActiveLeaseLocked(nowMs, recordAutoCloseEvent = false)
+                }
             }
-            lastInterceptKey = target.targetKey
+
+            // Gate is already genuinely fullscreen in front of the user, or TIME_UP ejection is in progress
+            if ((isGateForegroundFullScreen && selfVisible) || (nowMs - lastTimeUpAtMs) < 3_000L) {
+                return@withLock null
+            }
+
+            val isFreshIntercept = lastInterceptKey != primaryTarget.targetKey ||
+                (nowMs - lastInterceptAtMs) >= 1_500L
+
+            onShowOverlayShield?.invoke(
+                primaryTarget.displayName,
+                "Please open your account in Chrome to use it.",
+                primaryTarget.targetKey,
+            )
+
+            if (!isFreshIntercept) {
+                return@withLock null
+            }
+
+            lastInterceptKey = primaryTarget.targetKey
             lastInterceptAtMs = nowMs
 
-            val quota = computeCurrentQuotaLocked(nowMs, config.hourlyCapMinutes)
+            val quota = computeCurrentQuotaLocked(nowMs, hourlyCapMinutes)
             val mode = if (quota.hasAtLeastOneMinuteLeft) {
-                repository.recordLockEvent(target.targetKey, LockEventType.INTERCEPTED)
+                repository.recordLockEvent(primaryTarget.targetKey, LockEventType.INTERCEPTED)
                 GateLaunchMode.PROMPT
             } else {
-                repository.recordLockEvent(target.targetKey, LockEventType.BLOCKED_QUOTA_EXHAUSTED)
+                repository.recordLockEvent(primaryTarget.targetKey, LockEventType.BLOCKED_QUOTA_EXHAUSTED)
                 GateLaunchMode.QUOTA_EXHAUSTED
             }
 
-            onShowOverlayShield?.invoke(
-                target.displayName,
-                "Please open your account in Chrome to use it.",
-                target.targetKey,
-            )
             delay(100L)
             launchGateActivity(
-                targetKey = target.targetKey,
-                displayName = target.displayName,
+                targetKey = primaryTarget.targetKey,
+                displayName = primaryTarget.displayName,
                 isYouTubeShortsOnly = false,
                 isFromChrome = false,
                 mode = mode,
+            )
+            null
+        }
+
+        if (timeUpTarget != null) {
+            ejectAndLaunchTimeUp(
+                targetKey = timeUpTarget.targetKey,
+                displayName = timeUpTarget.displayName,
+                isYouTubeShortsOnly = false,
+                isFromChrome = false,
             )
         }
     }
 
     fun onScreenTurnedOff() {
+        isGateForegroundFullScreen = false
         scope.launch {
             leaseMutex.withLock {
-                if (preferences.current().activeSessionLease != null) {
-                    endActiveLeaseLocked(System.currentTimeMillis(), expired = false)
-                }
+                pauseActiveLeaseLocked(System.currentTimeMillis())
             }
         }
     }
 
-    fun onGateActivityShown() {
-        onHideOverlayShield?.invoke()
+    fun onGateActivityShown(isFullScreen: Boolean) {
+        isGateForegroundFullScreen = isFullScreen
+        if (isFullScreen) {
+            onHideOverlayShield?.invoke()
+        }
+    }
+
+    fun onGateActivityPaused() {
+        isGateForegroundFullScreen = false
+    }
+
+    fun onGateWindowCompromised(
+        targetKey: String,
+        displayName: String,
+    ) {
+        isGateForegroundFullScreen = false
+        lastInterceptKey = targetKey
+        lastInterceptAtMs = System.currentTimeMillis()
+        onShowOverlayShield?.invoke(
+            displayName,
+            "Full screen is required to unlock $displayName.",
+            targetKey,
+        )
     }
 
     suspend fun getRollingQuota(nowMs: Long = System.currentTimeMillis()): RollingQuotaResult {
@@ -221,7 +341,7 @@ class SocialLockController private constructor(context: Context) {
     }
 
     /**
-     * Grants a strictly bounded pass after the challenge sentence has been verified and the user
+     * Grants a strictly bounded shared pass after the challenge sentence has been verified and the user
      * explicitly picked 2m, 5m, or 10m. Persists the lease and returns the target launch [Intent]
      * so the foreground gate activity can launch it cleanly before finishing.
      */
@@ -235,6 +355,7 @@ class SocialLockController private constructor(context: Context) {
         val nowMs = System.currentTimeMillis()
         val grantedLease = leaseMutex.withLock {
             reconcilePersistedLeaseLocked(nowMs)
+            pauseActiveLeaseLocked(nowMs)
             val cap = preferences.current().socialHourlyCapMinutes
             val quota = computeCurrentQuotaLocked(nowMs, cap)
             if (!quota.hasAtLeastOneMinuteLeft) return false to null
@@ -245,29 +366,33 @@ class SocialLockController private constructor(context: Context) {
             )
             if (effectiveMs < TimeFormatting.MILLIS_PER_MINUTE) return false to null
 
-            val lease = ActiveSessionLease(
-                packageName = targetKey,
-                startMs = nowMs,
+            val lease = SocialLockEngine.startNewLease(
+                activePackageName = targetKey,
                 allocatedDurationMs = effectiveMs,
-                maxEndMs = nowMs + effectiveMs,
-                lastHeartbeatMs = nowMs,
                 selectedMinutes = requestedMinutes,
+                nowMs = nowMs,
                 isYouTubeShortsOnly = isYouTubeShortsOnly,
             )
             preferences.saveActiveLease(lease)
             lastInterceptKey = null
             lastInterceptAtMs = 0L
+            isGateForegroundFullScreen = false
             repository.recordLockEvent(targetKey, LockEventType.UNLOCKED_NATIVE, requestedMinutes)
-            ensureCountdownRunningLocked(lease, displayName, isYouTubeShortsOnly, isFromChrome)
+            startCountdownLocked(
+                lease = lease,
+                displayName = displayName,
+                isYouTubeShortsOnly = isYouTubeShortsOnly,
+                isFromChrome = isFromChrome,
+                restart = true,
+            )
             lease
         }
 
-        onLeaseGranted?.invoke(grantedLease.packageName)
         onHideOverlayShield?.invoke()
         val targetPkg = when {
             isFromChrome -> "com.android.chrome"
             isYouTubeShortsOnly -> "com.google.android.youtube"
-            else -> grantedLease.packageName
+            else -> grantedLease.activePackageName
         }
         val launchIntent = appContext.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -276,6 +401,7 @@ class SocialLockController private constructor(context: Context) {
     }
 
     fun recordLeaveToHome(targetKey: String) {
+        isGateForegroundFullScreen = false
         scope.launch {
             repository.recordLockEvent(targetKey, LockEventType.LEFT_TO_HOME)
         }
@@ -328,70 +454,123 @@ class SocialLockController private constructor(context: Context) {
 
     private suspend fun reconcilePersistedLeaseLocked(nowMs: Long) {
         val persisted = preferences.current().activeSessionLease ?: return
-        // If no countdown coroutine exists in memory (after crash/restart/reboot) OR lease already hit maxEndMs
+        if (!persisted.isRunning && nowMs >= persisted.expiresAtWallMs) {
+            expireActiveLeaseLocked(nowMs, recordAutoCloseEvent = false)
+            return
+        }
+
         val jobMissing = countdownJob?.isActive != true
-        if (jobMissing || nowMs >= persisted.maxEndMs) {
-            val (slice, expired) = SocialLockEngine.reconcileInterruptedLease(persisted, nowMs)
+        if (persisted.isRunning && jobMissing) {
+            val (pausedOrNull, slice) = SocialLockEngine.reconcileInterruptedLease(persisted, nowMs)
             if (slice != null) {
                 repository.recordLockWindow(slice)
             }
-            preferences.saveActiveLease(null)
-            countdownJob?.cancel()
-            countdownJob = null
+            preferences.saveActiveLease(pausedOrNull)
             TimebackNotifications.cancelSocialLockTimerNotification(appContext)
-            if (expired && jobMissing) {
-                repository.recordLockEvent(persisted.packageName, LockEventType.EXPIRED_AUTO_CLOSED, persisted.selectedMinutes)
+            if (pausedOrNull == null) {
+                repository.recordLockEvent(
+                    persisted.activePackageName,
+                    LockEventType.EXPIRED_AUTO_CLOSED,
+                    persisted.selectedMinutes,
+                )
             }
         }
     }
 
-    private suspend fun endActiveLeaseLocked(nowMs: Long, expired: Boolean) {
+    private suspend fun pauseActiveLeaseLocked(nowMs: Long) {
         val lease = preferences.current().activeSessionLease ?: return
-        val (slice, _) = SocialLockEngine.reconcileInterruptedLease(lease, nowMs)
+        val (pausedOrNull, slice) = SocialLockEngine.pauseLease(lease, nowMs)
+        if (slice != null) {
+            repository.recordLockWindow(slice)
+        }
+        preferences.saveActiveLease(pausedOrNull)
+        cancelCountdownLocked()
+    }
+
+    private suspend fun expireActiveLeaseLocked(
+        nowMs: Long,
+        recordAutoCloseEvent: Boolean,
+        cancelTimerJob: Boolean = true,
+    ) {
+        val lease = preferences.current().activeSessionLease ?: return
+        val (_, slice) = SocialLockEngine.pauseLease(lease, nowMs)
         if (slice != null) {
             repository.recordLockWindow(slice)
         }
         preferences.saveActiveLease(null)
-        countdownJob?.cancel()
-        countdownJob = null
-        TimebackNotifications.cancelSocialLockTimerNotification(appContext)
-        if (expired) {
-            repository.recordLockEvent(lease.packageName, LockEventType.EXPIRED_AUTO_CLOSED, lease.selectedMinutes)
+        if (cancelTimerJob) {
+            cancelCountdownLocked()
+        } else {
+            countdownJob = null
+            TimebackNotifications.cancelSocialLockTimerNotification(appContext)
+        }
+        if (recordAutoCloseEvent) {
+            repository.recordLockEvent(
+                lease.activePackageName,
+                LockEventType.EXPIRED_AUTO_CLOSED,
+                lease.selectedMinutes,
+            )
         }
     }
 
-    private fun ensureCountdownRunningLocked(
+    private fun cancelCountdownLocked() {
+        countdownJob?.cancel()
+        countdownJob = null
+        TimebackNotifications.cancelSocialLockTimerNotification(appContext)
+    }
+
+    private fun startCountdownLocked(
         lease: ActiveSessionLease,
         displayName: String,
         isYouTubeShortsOnly: Boolean,
         isFromChrome: Boolean,
+        restart: Boolean = false,
     ) {
-        if (countdownJob?.isActive == true) return
+        if (!restart && countdownJob?.isActive == true) return
+        if (restart) {
+            countdownJob?.cancel()
+            countdownJob = null
+        }
+        val expectedSegStart = lease.currentSegmentStartMs ?: return
         countdownJob = scope.launch {
             var oneMinuteWarningSent = false
             while (isActive) {
                 val now = System.currentTimeMillis()
                 val active = preferences.current().activeSessionLease ?: break
-                if (active.startMs != lease.startMs || active.packageName != lease.packageName) break
+                val segStart = active.currentSegmentStartMs ?: break
+                if (active.grantedAtMs != lease.grantedAtMs ||
+                    active.activePackageName != lease.activePackageName ||
+                    segStart != expectedSegStart
+                ) {
+                    break
+                }
 
-                val remainingMs = active.maxEndMs - now
+                val remainingMs = SocialLockEngine.remainingLeaseMs(active, now)
                 if (remainingMs <= 0L) {
-                    leaseMutex.withLock {
-                        endActiveLeaseLocked(now, expired = true)
+                    val timedOut = leaseMutex.withLock {
+                        val latest = preferences.current().activeSessionLease
+                        if (latest != null &&
+                            latest.grantedAtMs == active.grantedAtMs &&
+                            latest.activePackageName == active.activePackageName &&
+                            latest.currentSegmentStartMs == expectedSegStart &&
+                            SocialLockEngine.remainingLeaseMs(latest, now) <= 0L
+                        ) {
+                            expireActiveLeaseLocked(now, recordAutoCloseEvent = true, cancelTimerJob = false)
+                            val nowTs = System.currentTimeMillis()
+                            lastInterceptKey = active.activePackageName
+                            lastInterceptAtMs = nowTs + 1_500L
+                            lastTimeUpAtMs = nowTs
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    onShowOverlayShield?.invoke(
-                        displayName,
-                        "Session time ended — closed automatically",
-                        active.packageName,
-                    )
-                    onEjectForeground?.invoke()
-                    delay(180L)
-                    launchGateActivity(
-                        targetKey = active.packageName,
+                    if (!timedOut) break
+                    ejectAndLaunchTimeUp(
+                        targetKey = active.activePackageName,
                         displayName = displayName,
                         isYouTubeShortsOnly = isYouTubeShortsOnly,
                         isFromChrome = isFromChrome,
-                        mode = GateLaunchMode.TIME_UP,
                     )
                     break
                 }
@@ -406,13 +585,44 @@ class SocialLockController private constructor(context: Context) {
                     oneMinuteWarning = shouldWarn,
                 )
 
-                // Periodically refresh heartbeat so persisted lease accurately tracks activity
+                // Periodically refresh heartbeat inside leaseMutex so it never overwrites a pause
                 if ((now - active.lastHeartbeatMs) >= 10_000L) {
-                    preferences.saveActiveLease(active.copy(lastHeartbeatMs = now))
+                    leaseMutex.withLock {
+                        val latest = preferences.current().activeSessionLease
+                        if (latest != null &&
+                            latest.grantedAtMs == active.grantedAtMs &&
+                            latest.activePackageName == active.activePackageName &&
+                            latest.currentSegmentStartMs == expectedSegStart
+                        ) {
+                            preferences.saveActiveLease(latest.copy(lastHeartbeatMs = now))
+                        }
+                    }
                 }
                 delay(1_000L)
             }
         }
+    }
+
+    private suspend fun ejectAndLaunchTimeUp(
+        targetKey: String,
+        displayName: String,
+        isYouTubeShortsOnly: Boolean,
+        isFromChrome: Boolean,
+    ) {
+        onShowOverlayShield?.invoke(
+            displayName,
+            "Session time ended — closed automatically",
+            targetKey,
+        )
+        onEjectForeground?.invoke()
+        delay(180L)
+        launchGateActivity(
+            targetKey = targetKey,
+            displayName = displayName,
+            isYouTubeShortsOnly = isYouTubeShortsOnly,
+            isFromChrome = isFromChrome,
+            mode = GateLaunchMode.TIME_UP,
+        )
     }
 
     private suspend fun computeCurrentQuotaLocked(nowMs: Long, capMinutes: Int): RollingQuotaResult {
@@ -442,7 +652,7 @@ class SocialLockController private constructor(context: Context) {
             isFromChrome = isFromChrome,
             mode = mode,
         )
-        sendIntentKeepingBalExemption(intent, requestCode = targetKey.hashCode())
+        sendIntentKeepingBalExemption(intent, requestCode = targetKey.hashCode() * 31 + mode.ordinal)
     }
 
     private fun sendIntentKeepingBalExemption(intent: Intent, requestCode: Int) {

@@ -1,8 +1,6 @@
 package com.example.timeback.lock
 
 import android.app.Service
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -23,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.example.timeback.data.AndroidUsageSource
+import com.example.timeback.domain.ForegroundWindowTracker
 import com.example.timeback.domain.SocialLockPolicy
 import com.example.timeback.notifications.TimebackNotifications
 import com.example.timeback.ui.lock.GateLaunchMode
@@ -53,8 +52,7 @@ class AppLockMonitorService : Service() {
     @Volatile
     private var lastEventQueryMs: Long = 0L
 
-    @Volatile
-    private var lastForegroundPackage: String? = null
+    private val windowTracker = ForegroundWindowTracker()
 
     @Volatile
     private var activeShieldTargetKey: String? = null
@@ -64,11 +62,11 @@ class AppLockMonitorService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     mainHandler.post { hideShieldOnMainThread() }
+                    windowTracker.onScreenNonInteractive()
                     controller.onScreenTurnedOff()
-                    lastForegroundPackage = null
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    lastEventQueryMs = (System.currentTimeMillis() - 2_000L).coerceAtLeast(0L)
+                    windowTracker.onScreenInteractive()
                 }
             }
         }
@@ -94,10 +92,6 @@ class AppLockMonitorService : Service() {
                 }
                 applicationContext.startActivity(home)
             }
-        }
-        controller.onLeaseGranted = { pkg ->
-            lastForegroundPackage = pkg
-            lastEventQueryMs = System.currentTimeMillis()
         }
 
         val filter = IntentFilter().apply {
@@ -129,7 +123,6 @@ class AppLockMonitorService : Service() {
         controller.onShowOverlayShield = null
         controller.onHideOverlayShield = null
         controller.onEjectForeground = null
-        controller.onLeaseGranted = null
         super.onDestroy()
     }
 
@@ -152,7 +145,7 @@ class AppLockMonitorService : Service() {
 
     private fun ensurePollingStarted() {
         if (pollJob?.isActive == true) return
-        lastEventQueryMs = (System.currentTimeMillis() - 5_000L).coerceAtLeast(0L)
+        lastEventQueryMs = (System.currentTimeMillis() - COLD_BOOTSTRAP_LOOKBACK_MS).coerceAtLeast(0L)
         pollJob = serviceScope.launch {
             while (isActive) {
                 val perms = SocialLockPermissionMonitor.checkStatus(applicationContext)
@@ -170,36 +163,26 @@ class AppLockMonitorService : Service() {
     }
 
     private fun pollForegroundPackage() {
-        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
         val nowMs = System.currentTimeMillis()
-        val windowStart = lastEventQueryMs.coerceAtLeast(nowMs - 60_000L)
+        val windowStart = if (lastEventQueryMs > 0L) {
+            lastEventQueryMs
+        } else {
+            (nowMs - COLD_BOOTSTRAP_LOOKBACK_MS).coerceAtLeast(0L)
+        }
         if (nowMs <= windowStart) return
 
-        val events = runCatching { usm.queryEvents(windowStart, nowMs) }.getOrNull() ?: return
-        val event = UsageEvents.Event()
-        var newestResumedPkg: String? = null
-        var newestEventTs = lastEventQueryMs
+        val rawEvents = runCatching {
+            usageSource.queryRawEvents(windowStart, nowMs)
+        }.getOrDefault(emptyList())
 
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            if (event.timeStamp <= lastEventQueryMs) continue
-            if (event.timeStamp > newestEventTs) {
-                newestEventTs = event.timeStamp
-            }
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                val pkg = event.packageName.orEmpty()
-                if (pkg.isNotBlank() && !controller.isIgnoredSystemPackage(pkg)) {
-                    newestResumedPkg = pkg
-                }
-            }
+        val freshEvents = rawEvents.filter { it.timestampMs > lastEventQueryMs }
+        if (freshEvents.isNotEmpty()) {
+            windowTracker.processEvents(freshEvents)
+            lastEventQueryMs = freshEvents.maxOf { it.timestampMs }
         }
 
-        lastEventQueryMs = newestEventTs
-        val observed = newestResumedPkg ?: return
-        if (observed != lastForegroundPackage || observed != SocialLockPolicy.SELF_PACKAGE_NAME) {
-            lastForegroundPackage = observed
-            controller.onForegroundPackageObserved(observed)
-        }
+        val visiblePackages = windowTracker.visiblePackages(nowMs)
+        controller.evaluateVisiblePackages(visiblePackages, nowMs)
     }
 
     private fun showShieldOnMainThread(
@@ -295,6 +278,7 @@ class AppLockMonitorService : Service() {
 
     companion object {
         private const val POLL_INTERVAL_MS = 900L
+        private const val COLD_BOOTSTRAP_LOOKBACK_MS = 600_000L
 
         fun ensureRunningIfPermitted(context: Context) {
             val appContext = context.applicationContext

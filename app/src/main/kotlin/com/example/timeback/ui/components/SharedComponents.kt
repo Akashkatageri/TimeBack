@@ -45,9 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -276,7 +278,7 @@ fun BudgetProgressRing(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(size)) {
-            val strokePx = 11.dp.toPx()
+            val strokePx = (size.value * 0.12f).coerceIn(10f, 17f).dp.toPx()
             drawArc(
                 color = trackColor,
                 startAngle = 0f,
@@ -319,86 +321,92 @@ fun HourlyUsageChart(
     onHourTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val maxMs = (buckets.maxOfOrNull { it.totalMs } ?: 0L).coerceAtLeast(60_000L)
-    val distColor = distractionColor()
-    val intColor = intentionalColor()
-    val uncColor = unclassifiedColor()
-    val selectedBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-
-    val peak = buckets.maxByOrNull { it.totalMs }
-    val chartSummary = if (peak == null || peak.totalMs == 0L) {
-        "No hourly foreground activity recorded in this view yet."
-    } else {
-        val window = TimeFormatting.formatHourWindow(peak.hour)
-        "Peak hour: $window (${TimeFormatting.formatDurationFromMs(peak.totalMs)} total, ${TimeFormatting.formatDurationFromMs(peak.distractionMs)} distraction). Tap any bar to inspect sessions."
+    // Group 24 hours into 12 wide, readable 2-hour capsules (0-1, 2-3, ..., 22-23)
+    val pairedBuckets = remember(buckets) {
+        (0 until 24 step 2).map { startHour ->
+            val b1 = buckets.firstOrNull { it.hour == startHour }
+            val b2 = buckets.firstOrNull { it.hour == startHour + 1 }
+            val total = (b1?.totalMs ?: 0L) + (b2?.totalMs ?: 0L)
+            val dist = (b1?.distractionMs ?: 0L) + (b2?.distractionMs ?: 0L)
+            val intent = (b1?.intentionalMs ?: 0L) + (b2?.intentionalMs ?: 0L)
+            val unc = (b1?.unclassifiedMs ?: 0L) + (b2?.unclassifiedMs ?: 0L)
+            HourBucket(
+                hour = startHour,
+                totalMs = total,
+                distractionMs = dist,
+                intentionalMs = intent,
+                unclassifiedMs = unc,
+            )
+        }
     }
+
+    val maxMs = (pairedBuckets.maxOfOrNull { it.totalMs } ?: 0L).coerceAtLeast(60_000L)
+    val distColor = distractionColor()
+    val primaryTeal = MaterialTheme.colorScheme.primary
+    val mutedTeal = primaryTeal.copy(alpha = 0.38f)
+    val capsuleTrackColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val selectedSlotBg = primaryTeal.copy(alpha = 0.12f)
+
+    val peakStartHour = pairedBuckets.maxByOrNull { it.totalMs }?.takeIf { it.totalMs > 0L }?.hour
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                .height(94.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            buckets.forEach { bucket ->
-                val hour = bucket.hour
-                val isSelected = selectedHour == hour
-                val label = "${TimeFormatting.formatHourWindow(hour)}: ${TimeFormatting.formatDurationFromMs(bucket.totalMs)}"
+            pairedBuckets.forEach { bucket ->
+                val startHour = bucket.hour
+                val isSelected = selectedHour == startHour || selectedHour == startHour + 1
+                val isPeak = startHour == peakStartHour
+                val windowText = "${shortHourTick(startHour)}–${shortHourTick((startHour + 2) % 24)}"
+                val label = "$windowText: ${TimeFormatting.formatDurationFromMs(bucket.totalMs)}"
+                val activeColor = when {
+                    bucket.distractionMs > bucket.intentionalMs && (isSelected || isPeak) -> distColor
+                    isSelected || isPeak -> primaryTeal
+                    else -> mutedTeal
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(126.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isSelected) selectedBg else Color.Transparent)
+                        .height(92.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) selectedSlotBg else Color.Transparent)
                         .clickable(
                             role = Role.Button,
-                            onClickLabel = "Inspect hour $hour sessions",
-                        ) { onHourTap(hour) }
+                            onClickLabel = "Inspect $windowText sessions",
+                        ) { onHourTap(startHour) }
                         .semantics { contentDescription = label },
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(116.dp)
+                            .height(86.dp)
                             .padding(horizontal = 1.dp, vertical = 2.dp),
                     ) {
                         val barWidth = size.width
                         val totalH = size.height
-                        // Subtle midpoint guide line
-                        drawLine(
-                            color = uncColor.copy(alpha = 0.14f),
-                            start = Offset(0f, totalH * 0.5f),
-                            end = Offset(barWidth, totalH * 0.5f),
-                            strokeWidth = 1f,
+                        val rad = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+                        drawRoundRect(
+                            color = capsuleTrackColor,
+                            topLeft = Offset(0f, 0f),
+                            size = Size(barWidth, totalH),
+                            cornerRadius = rad,
                         )
-                        if (bucket.totalMs <= 0L) {
+                        if (bucket.totalMs > 0L) {
+                            val fillH = ((bucket.totalMs.toFloat() / maxMs.toFloat()) * totalH)
+                                .coerceAtLeast(10.dp.toPx())
+                            val topY = (totalH - fillH).coerceAtLeast(0f)
                             drawRoundRect(
-                                color = uncColor.copy(alpha = 0.2f),
-                                topLeft = Offset(0f, totalH - 3.dp.toPx()),
-                                size = Size(barWidth, 3.dp.toPx()),
-                                cornerRadius = CornerRadius(4f, 4f),
+                                color = activeColor,
+                                topLeft = Offset(0f, topY),
+                                size = Size(barWidth, (totalH - topY).coerceAtLeast(8f)),
+                                cornerRadius = rad,
                             )
-                        } else {
-                            var bottomY = totalH
-                            val segments = listOf(
-                                bucket.distractionMs to distColor,
-                                bucket.unclassifiedMs to uncColor,
-                                bucket.intentionalMs to intColor,
-                            )
-                            for ((ms, color) in segments) {
-                                if (ms <= 0L) continue
-                                val h = ((ms.toFloat() / maxMs.toFloat()) * totalH).coerceAtLeast(3.dp.toPx())
-                                val topY = (bottomY - h).coerceAtLeast(0f)
-                                drawRoundRect(
-                                    color = color,
-                                    topLeft = Offset(0f, topY),
-                                    size = Size(barWidth, (bottomY - topY).coerceAtLeast(2f)),
-                                    cornerRadius = CornerRadius(6f, 6f),
-                                )
-                                bottomY = topY
-                            }
                         }
                     }
                 }
@@ -407,50 +415,36 @@ fun HourlyUsageChart(
         Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            listOf("12a", "6a", "12p", "6p", "11p").forEach { tick ->
-                Text(
-                    text = tick,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            pairedBuckets.forEach { bucket ->
+                val activeTick = selectedHour == bucket.hour || bucket.hour == peakStartHour
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = shortHourTick(bucket.hour),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (activeTick) FontWeight.Bold else FontWeight.Normal,
+                        color = if (activeTick) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LegendDot(color = distColor, label = "Distraction")
-            LegendDot(color = uncColor, label = "Unclassified")
-            LegendDot(color = intColor, label = "Intentional")
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = chartSummary,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
-@Composable
-private fun LegendDot(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(color),
-        )
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+private fun shortHourTick(hour: Int): String = when (hour) {
+    0 -> "12a"
+    12 -> "12p"
+    in 1..11 -> "$hour"
+    else -> "${hour - 12}"
 }
 
 @Composable

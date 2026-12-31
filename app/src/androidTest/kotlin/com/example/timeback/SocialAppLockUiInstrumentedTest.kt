@@ -24,6 +24,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.timeback.data.AppPreferences
 import com.example.timeback.domain.RollingQuotaResult
 import com.example.timeback.domain.SocialLockPolicy
+import com.example.timeback.lock.AppLockMonitorService
 import com.example.timeback.ui.lock.AppLockGateScreen
 import com.example.timeback.ui.lock.GateLaunchMode
 import com.example.timeback.ui.theme.TimebackTheme
@@ -43,12 +44,14 @@ class SocialAppLockUiInstrumentedTest {
     @Before
     fun setup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        AppLockMonitorService.stop(context)
         AppPreferences.getInstance(context).clearAll()
     }
 
     @After
     fun tearDown() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        AppLockMonitorService.stop(context)
         AppPreferences.getInstance(context).clearAll()
     }
 
@@ -114,6 +117,43 @@ class SocialAppLockUiInstrumentedTest {
         composeRule.onNodeWithTag("enter_locked_app_btn").assertIsEnabled()
         composeRule.onNodeWithTag("enter_locked_app_btn").performClick()
         assertEquals(5, selectedMinutesResult)
+    }
+
+    @Test
+    fun gateScreen_blocksInteractionWhenFullScreenRequired() {
+        val challengeSentence = SocialLockPolicy.CHALLENGE_SENTENCES.first()
+        var leftHome = false
+
+        composeRule.setContent {
+            TimebackTheme {
+                AppLockGateScreen(
+                    displayName = "YouTube",
+                    targetKey = "com.google.android.youtube",
+                    isFromChrome = false,
+                    chromeGuardEnabled = true,
+                    launchMode = GateLaunchMode.PROMPT,
+                    quota = RollingQuotaResult(
+                        capMinutes = 10,
+                        capMs = 600_000L,
+                        usedMs = 0L,
+                        remainingMs = 600_000L,
+                        nextRefillDelayMs = 0L,
+                        nextRefillAtMs = null,
+                    ),
+                    onOpenInChrome = {},
+                    onLeaveToHome = { leftHome = true },
+                    onConfirmUnlock = {},
+                    fullScreenRequired = true,
+                    mindfulWaitSeconds = 0,
+                    challengeSentence = challengeSentence,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("gate_fullscreen_required").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("unlock_with_sentence_btn").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Leave & stay focused").performClick()
+        assertEquals(true, leftHome)
     }
 
     @Test

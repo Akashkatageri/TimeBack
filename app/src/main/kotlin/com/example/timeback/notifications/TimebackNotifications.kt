@@ -167,7 +167,7 @@ object TimebackNotifications {
         val notification = NotificationCompat.Builder(context, CHANNEL_LOCK_SESSION)
             .setSmallIcon(R.drawable.ic_timeback_notification)
             .setContentTitle(title)
-            .setContentText("Auto-closes when your session timer reaches 0:00.")
+            .setContentText("Counts active app time — pauses when you leave.")
             .setOngoing(true)
             .setOnlyAlertOnce(!oneMinuteWarning)
             .build()
