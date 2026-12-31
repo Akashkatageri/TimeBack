@@ -32,16 +32,15 @@ class ForegroundWindowTracker(
                 if (pkg.isBlank()) return
                 val key = ComponentKey(pkg, event.className)
                 pausedComponents.remove(key)
+                pausedComponents.remove(ComponentKey(pkg, "*"))
                 resumedComponents[key] = event.timestampMs
             }
 
             RawEventType.ACTIVITY_PAUSED -> {
                 if (pkg.isBlank()) return
                 removeMatchingKeys(resumedComponents, pkg, event.className)
-                if (event.className.isNotBlank()) {
-                    val key = ComponentKey(pkg, event.className)
-                    pausedComponents.putIfAbsent(key, event.timestampMs)
-                }
+                val safeClass = event.className.ifBlank { "*" }
+                pausedComponents.putIfAbsent(ComponentKey(pkg, safeClass), event.timestampMs)
             }
 
             RawEventType.ACTIVITY_STOPPED,

@@ -45,6 +45,7 @@ class AppLockMonitorService : Service() {
     private lateinit var usageSource: AndroidUsageSource
     private var windowManager: WindowManager? = null
     private var shieldView: LinearLayout? = null
+    private var shieldSubtitleView: TextView? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var pollJob: Job? = null
@@ -56,6 +57,9 @@ class AppLockMonitorService : Service() {
 
     @Volatile
     private var activeShieldTargetKey: String? = null
+
+    @Volatile
+    private var activeShieldMessage: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -192,7 +196,13 @@ class AppLockMonitorService : Service() {
     ) {
         if (!Settings.canDrawOverlays(this)) return
         val wm = windowManager ?: return
-        if (shieldView != null && activeShieldTargetKey == targetKey) return
+        if (shieldView != null && activeShieldTargetKey == targetKey) {
+            if (activeShieldMessage != message) {
+                shieldSubtitleView?.text = message
+                activeShieldMessage = message
+            }
+            return
+        }
         hideShieldOnMainThread()
 
         val container = LinearLayout(this).apply {
@@ -263,21 +273,25 @@ class AppLockMonitorService : Service() {
         runCatching {
             wm.addView(container, params)
             shieldView = container
+            shieldSubtitleView = subtitleView
             activeShieldTargetKey = targetKey
+            activeShieldMessage = message
         }
     }
 
     private fun hideShieldOnMainThread() {
         val current = shieldView ?: return
         shieldView = null
+        shieldSubtitleView = null
         activeShieldTargetKey = null
+        activeShieldMessage = null
         runCatching {
             windowManager?.removeViewImmediate(current)
         }
     }
 
     companion object {
-        private const val POLL_INTERVAL_MS = 900L
+        private const val POLL_INTERVAL_MS = 500L
         private const val COLD_BOOTSTRAP_LOOKBACK_MS = 600_000L
 
         fun ensureRunningIfPermitted(context: Context) {

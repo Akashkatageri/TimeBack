@@ -380,6 +380,28 @@ object SocialLockEngine {
      * Filters installed launcher apps down to selectable lock candidates (excluding WhatsApp,
      * YouTube, Chrome, and default preset packages which have dedicated controls).
      */
+    const val DEFAULT_GATE_STOP_GRACE_MS = 1_200L
+
+    /**
+     * Detects when an un-unlocked locked app stays visible in an OEM floating window,
+     * split-screen, or PiP alongside another app or floating over the full-screen unlock Gate.
+     */
+    fun isFloatingOrMultiWindowLockedTarget(
+        otherNonSystemAppsVisible: Boolean,
+        isGateOpenFullScreen: Boolean,
+        selfVisible: Boolean,
+        gateResumedAtMs: Long,
+        hasGateFocus: Boolean,
+        hadGateFocusSinceResume: Boolean,
+        nowMs: Long,
+        stopGraceMs: Long = DEFAULT_GATE_STOP_GRACE_MS,
+    ): Boolean {
+        if (otherNonSystemAppsVisible) return true
+        if (!isGateOpenFullScreen || !selfVisible || gateResumedAtMs <= 0L) return false
+        if (hadGateFocusSinceResume && !hasGateFocus) return true
+        return (nowMs - gateResumedAtMs) >= stopGraceMs
+    }
+
     fun selectableCustomApps(
         installedUserApps: List<Pair<String, String>>,
     ): List<Pair<String, String>> {

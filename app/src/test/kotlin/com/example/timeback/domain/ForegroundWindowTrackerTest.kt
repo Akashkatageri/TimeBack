@@ -97,4 +97,26 @@ class ForegroundWindowTrackerTest {
         tracker.processEvent(RawUsageEvent(t0 + 500L, RawEventType.ACTIVITY_STOPPED, "com.instagram.android", ""))
         assertTrue(tracker.visiblePackages(t0 + 600L).isEmpty())
     }
+
+    @Test
+    fun colorOsRecentsDragIntoFloatingWindowRemainsDetectedAlongsideLauncher() {
+        val tracker = ForegroundWindowTracker(pipGraceMs = 1_500L)
+        val t0 = 5_000_000L
+
+        // User opens Instagram, swipes up to Recents ("Release to open in floating window"), drops it open
+        tracker.processEvents(
+            listOf(
+                RawUsageEvent(t0, RawEventType.ACTIVITY_RESUMED, "com.instagram.android", "MainActivity"),
+                RawUsageEvent(t0 + 800L, RawEventType.ACTIVITY_PAUSED, "com.instagram.android", "MainActivity"),
+                RawUsageEvent(t0 + 820L, RawEventType.ACTIVITY_RESUMED, "com.android.launcher", "Launcher"),
+                RawUsageEvent(t0 + 1_100L, RawEventType.ACTIVITY_STOPPED, "com.instagram.android", "MainActivity"),
+                // User drops Instagram into floating window over Launcher
+                RawUsageEvent(t0 + 1_600L, RawEventType.ACTIVITY_RESUMED, "com.instagram.android", "MainActivity"),
+            )
+        )
+
+        val visible = tracker.visiblePackages(t0 + 1_700L)
+        assertTrue("com.instagram.android" in visible)
+        assertTrue("com.android.launcher" in visible)
+    }
 }

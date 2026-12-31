@@ -320,4 +320,61 @@ class SocialLockEngineTest {
         )
         assertEquals(listOf("com.custom.app" to "Custom App"), candidates)
     }
+
+    @Test
+    fun floatingWindowAndPipBypassDetectionCatchesMultiResumeFocusLossAndNonStoppingApps() {
+        val resumeAt = 100_000L
+
+        // Normal fullscreen Gate opening while locked app finishes stopping (< 1200ms) -> NOT floating
+        assertFalse(
+            SocialLockEngine.isFloatingOrMultiWindowLockedTarget(
+                otherNonSystemAppsVisible = false,
+                isGateOpenFullScreen = true,
+                selfVisible = true,
+                gateResumedAtMs = resumeAt,
+                hasGateFocus = true,
+                hadGateFocusSinceResume = true,
+                nowMs = resumeAt + 500L,
+            )
+        )
+
+        // ColorOS / OEM floating window alongside Launcher or WhatsApp -> immediately flagged
+        assertTrue(
+            SocialLockEngine.isFloatingOrMultiWindowLockedTarget(
+                otherNonSystemAppsVisible = true,
+                isGateOpenFullScreen = false,
+                selfVisible = false,
+                gateResumedAtMs = 0L,
+                hasGateFocus = false,
+                hadGateFocusSinceResume = false,
+                nowMs = resumeAt,
+            )
+        )
+
+        // Floating window drawing on top of full-screen Gate steals focus immediately
+        assertTrue(
+            SocialLockEngine.isFloatingOrMultiWindowLockedTarget(
+                otherNonSystemAppsVisible = false,
+                isGateOpenFullScreen = true,
+                selfVisible = true,
+                gateResumedAtMs = resumeAt,
+                hasGateFocus = false,
+                hadGateFocusSinceResume = true,
+                nowMs = resumeAt + 100L,
+            )
+        )
+
+        // Locked app still visible >= 1200ms after Gate resumed (never received STOPPED) -> flagged
+        assertTrue(
+            SocialLockEngine.isFloatingOrMultiWindowLockedTarget(
+                otherNonSystemAppsVisible = false,
+                isGateOpenFullScreen = true,
+                selfVisible = true,
+                gateResumedAtMs = resumeAt,
+                hasGateFocus = false,
+                hadGateFocusSinceResume = false,
+                nowMs = resumeAt + 1_200L,
+            )
+        )
+    }
 }

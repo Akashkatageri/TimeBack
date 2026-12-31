@@ -152,6 +152,11 @@ class AppLockGateActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        SocialLockController.getInstance(applicationContext).onGateWindowFocusChanged(hasFocus)
+    }
+
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
         evaluateWindowSecurityState(SocialLockController.getInstance(applicationContext))
@@ -217,7 +222,9 @@ class AppLockGateActivity : ComponentActivity() {
             if (maxArea > 0L && currentArea * 100L < maxArea * 85L) {
                 return false
             }
-            return true
+            if (max.width() > 0 && current.width().toLong() * 100L < max.width().toLong() * 85L) {
+                return false
+            }
         }
 
         val decor = window?.decorView ?: return true
