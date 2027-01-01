@@ -118,5 +118,6 @@ class ForegroundWindowTrackerTest {
         val visible = tracker.visiblePackages(t0 + 1_700L)
         assertTrue("com.instagram.android" in visible)
         assertTrue("com.android.launcher" in visible)
+        assertEquals(t0 + 1_600L, tracker.latestResumedByPackage()["com.instagram.android"])
     }
 }

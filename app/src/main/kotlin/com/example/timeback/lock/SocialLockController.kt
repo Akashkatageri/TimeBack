@@ -7,6 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.widget.Toast
 import com.example.timeback.data.AndroidUsageSource
 import com.example.timeback.data.AppPreferences
 import com.example.timeback.data.TimebackRepository
@@ -75,7 +79,16 @@ class SocialLockController private constructor(context: Context) {
     private var floatingLockoutPackage: String? = null
 
     @Volatile
-    var onShowOverlayShield: ((appName: String, message: String, targetKey: String) -> Unit)? = null
+    private var floatingOverlaySnoozeUntilMs: Long = 0L
+
+    @Volatile
+    private var gateFloatingAllowanceUntilMs: Long = 0L
+
+    @Volatile
+    private var gateFloatingBaselineResumedMs: Long = 0L
+
+    @Volatile
+    var onShowOverlayShield: ((appName: String, message: String, targetKey: String, isFloatingOrPip: Boolean) -> Unit)? = null
 
     @Volatile
     var onHideOverlayShield: (() -> Unit)? = null
@@ -112,11 +125,14 @@ class SocialLockController private constructor(context: Context) {
     fun evaluateVisiblePackages(
         visiblePackages: List<String>,
         nowMs: Long = System.currentTimeMillis(),
+        latestResumedByPkg: Map<String, Long> = emptyMap(),
     ) {
         val settings = preferences.current()
         val config = settings.toSocialLockConfig()
         if (!config.enabled) {
             floatingLockoutPackage = null
+            floatingOverlaySnoozeUntilMs = 0L
+            gateFloatingAllowanceUntilMs = 0L
             onHideOverlayShield?.invoke()
             return
         }
@@ -133,6 +149,7 @@ class SocialLockController private constructor(context: Context) {
             (existingLease == null || (!existingLease.isRunning && nowMs < existingLease.expiresAtWallMs))
         ) {
             floatingLockoutPackage = null
+            gateFloatingAllowanceUntilMs = 0L
             if (!inTimeUpWindow && (!selfVisible || !isGateForegroundFullScreen)) {
                 onHideOverlayShield?.invoke()
             }
@@ -149,6 +166,7 @@ class SocialLockController private constructor(context: Context) {
                 selfVisible = selfVisible,
                 hourlyCapMinutes = config.hourlyCapMinutes,
                 nowMs = nowMs,
+                latestResumedByPkg = latestResumedByPkg,
             )
         }
     }
@@ -184,6 +202,7 @@ class SocialLockController private constructor(context: Context) {
         selfVisible: Boolean,
         hourlyCapMinutes: Int,
         nowMs: Long,
+        latestResumedByPkg: Map<String, Long>,
     ) {
         val timeUpTarget: EvaluatedTarget? = leaseMutex.withLock {
             reconcilePersistedLeaseLocked(nowMs)
@@ -191,6 +210,7 @@ class SocialLockController private constructor(context: Context) {
 
             if (lockedTargets.isEmpty()) {
                 floatingLockoutPackage = null
+                gateFloatingAllowanceUntilMs = 0L
                 val inTimeUpWindow = (nowMs - lastTimeUpAtMs) < 3_000L
                 if (!selfVisible && !inTimeUpWindow) {
                     lastInterceptKey = null
@@ -215,6 +235,8 @@ class SocialLockController private constructor(context: Context) {
                 val remainingMs = SocialLockEngine.remainingLeaseMs(currentLease, nowMs)
                 if (remainingMs > 0L) {
                     floatingLockoutPackage = null
+                    floatingOverlaySnoozeUntilMs = 0L
+                    gateFloatingAllowanceUntilMs = 0L
                     if (currentLease.isRunning && currentLease.activePackageName == primaryTarget.targetKey) {
                         val refreshed = if ((nowMs - currentLease.lastHeartbeatMs) >= 10_000L) {
                             currentLease.copy(lastHeartbeatMs = nowMs).also { preferences.saveActiveLease(it) }
@@ -265,6 +287,25 @@ class SocialLockController private constructor(context: Context) {
                 }
             }
 
+            // Honor a brief escape window when user tapped Go Home, Open in Chrome, or App Info to close floating app
+            if (nowMs < floatingOverlaySnoozeUntilMs) {
+                onHideOverlayShield?.invoke()
+                return@withLock null
+            }
+
+            // Check whether a focus-guarded Gate unlock attempt from floating mode was interrupted by touching the floating app
+            val latestTargetResume = latestResumedByPkg[primaryTarget.targetKey] ?: 0L
+            val gateAttemptInterrupted = (hadGateFocusSinceResume && !hasGateWindowFocus) ||
+                (gateFloatingBaselineResumedMs > 0L && latestTargetResume > gateFloatingBaselineResumedMs + 300L)
+            if (gateAttemptInterrupted) {
+                gateFloatingAllowanceUntilMs = 0L
+            }
+
+            val inFloatingGateAttempt = nowMs < gateFloatingAllowanceUntilMs
+            if (inFloatingGateAttempt) {
+                return@withLock null
+            }
+
             // Detect floating window / split-screen / PiP floating over Gate or running alongside another app
             val otherAppsVisible = nonSystemVisible.any { it != primaryTarget.targetKey }
             val isFloatingBypass = floatingLockoutPackage == primaryTarget.targetKey ||
@@ -284,8 +325,9 @@ class SocialLockController private constructor(context: Context) {
                 gateResumedAtMs = 0L
                 onShowOverlayShield?.invoke(
                     primaryTarget.displayName,
-                    "Close floating ${primaryTarget.displayName} (swipe up to Recents & dismiss) before unlocking.",
+                    "Floating ${primaryTarget.displayName} is blocked. Unlock below or close it from Home / App Info.",
                     primaryTarget.targetKey,
+                    true,
                 )
                 return@withLock null
             }
@@ -302,6 +344,7 @@ class SocialLockController private constructor(context: Context) {
                 primaryTarget.displayName,
                 "Please open your account in Chrome to use it.",
                 primaryTarget.targetKey,
+                false,
             )
 
             if (!isFreshIntercept) {
@@ -347,6 +390,8 @@ class SocialLockController private constructor(context: Context) {
         hasGateWindowFocus = false
         hadGateFocusSinceResume = false
         floatingLockoutPackage = null
+        floatingOverlaySnoozeUntilMs = 0L
+        gateFloatingAllowanceUntilMs = 0L
         scope.launch {
             leaseMutex.withLock {
                 pauseActiveLeaseLocked(System.currentTimeMillis())
@@ -359,8 +404,8 @@ class SocialLockController private constructor(context: Context) {
         if (isFullScreen) {
             gateResumedAtMs = System.currentTimeMillis()
             hadGateFocusSinceResume = false
-            // Never drop the full-screen blocker overlay if a locked floating/PiP window is active
-            if (floatingLockoutPackage == null) {
+            // Hide blocker only if no un-unlocked floating window is active (unless in explicit Gate unlock attempt)
+            if (floatingLockoutPackage == null || System.currentTimeMillis() < gateFloatingAllowanceUntilMs) {
                 onHideOverlayShield?.invoke()
             }
         } else {
@@ -390,6 +435,7 @@ class SocialLockController private constructor(context: Context) {
         gateResumedAtMs = 0L
         hasGateWindowFocus = false
         hadGateFocusSinceResume = false
+        gateFloatingAllowanceUntilMs = 0L
         if (targetKey.isNotBlank()) {
             floatingLockoutPackage = targetKey
         }
@@ -399,6 +445,7 @@ class SocialLockController private constructor(context: Context) {
             displayName,
             "Full screen is required to unlock $displayName.",
             targetKey,
+            true,
         )
     }
 
@@ -451,6 +498,8 @@ class SocialLockController private constructor(context: Context) {
             hasGateWindowFocus = false
             hadGateFocusSinceResume = false
             floatingLockoutPackage = null
+            floatingOverlaySnoozeUntilMs = 0L
+            gateFloatingAllowanceUntilMs = 0L
             repository.recordLockEvent(targetKey, LockEventType.UNLOCKED_NATIVE, requestedMinutes)
             startCountdownLocked(
                 lease = lease,
@@ -476,6 +525,12 @@ class SocialLockController private constructor(context: Context) {
 
     fun recordLeaveToHome(targetKey: String) {
         isGateForegroundFullScreen = false
+        gateResumedAtMs = 0L
+        gateFloatingAllowanceUntilMs = 0L
+        val wasFloating = floatingLockoutPackage != null
+        if (wasFloating) {
+            floatingOverlaySnoozeUntilMs = System.currentTimeMillis() + FLOATING_ESCAPE_SNOOZE_MS
+        }
         scope.launch {
             repository.recordLockEvent(targetKey, LockEventType.LEFT_TO_HOME)
         }
@@ -484,12 +539,20 @@ class SocialLockController private constructor(context: Context) {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         sendIntentKeepingBalExemption(home, requestCode = 1001)
-        if (floatingLockoutPackage == null) {
-            onHideOverlayShield?.invoke()
+        onHideOverlayShield?.invoke()
+        if (wasFloating) {
+            showQuickToast("Tap ✕ on the floating window to close it")
         }
     }
 
     fun openTargetInChrome(targetKey: String) {
+        isGateForegroundFullScreen = false
+        gateResumedAtMs = 0L
+        gateFloatingAllowanceUntilMs = 0L
+        val wasFloating = floatingLockoutPackage != null
+        if (wasFloating) {
+            floatingOverlaySnoozeUntilMs = System.currentTimeMillis() + FLOATING_ESCAPE_SNOOZE_MS
+        }
         val url = SocialLockPolicy.chromeFallbackUrlFor(targetKey) ?: return
         scope.launch {
             repository.recordLockEvent(targetKey, LockEventType.OPENED_CHROME)
@@ -511,9 +574,26 @@ class SocialLockController private constructor(context: Context) {
                 sendIntentKeepingBalExemption(fallbackIntent, requestCode = targetKey.hashCode())
             }
         }
-        if (floatingLockoutPackage == null) {
-            onHideOverlayShield?.invoke()
+        onHideOverlayShield?.invoke()
+        if (wasFloating) {
+            showQuickToast("Close the floating app (✕) if it stays over Chrome")
         }
+    }
+
+    fun openTargetAppInfo(targetKey: String) {
+        isGateForegroundFullScreen = false
+        gateResumedAtMs = 0L
+        gateFloatingAllowanceUntilMs = 0L
+        floatingOverlaySnoozeUntilMs = System.currentTimeMillis() + APP_INFO_SNOOZE_MS
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", targetKey, null),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        sendIntentKeepingBalExemption(intent, requestCode = targetKey.hashCode() * 31 + 99)
+        onHideOverlayShield?.invoke()
+        showQuickToast("Tap Force stop to close the floating window")
     }
 
     fun launchGateFromOverlay(
@@ -522,12 +602,9 @@ class SocialLockController private constructor(context: Context) {
         mode: GateLaunchMode = GateLaunchMode.PROMPT,
     ) {
         if (floatingLockoutPackage == targetKey) {
-            onShowOverlayShield?.invoke(
-                displayName,
-                "Close floating $displayName (swipe up to Recents & dismiss) before unlocking.",
-                targetKey,
-            )
-            return
+            val now = System.currentTimeMillis()
+            gateFloatingBaselineResumedMs = now
+            gateFloatingAllowanceUntilMs = now + GATE_FLOATING_UNLOCK_ALLOWANCE_MS
         }
         launchGateActivity(
             targetKey = targetKey,
@@ -536,6 +613,12 @@ class SocialLockController private constructor(context: Context) {
             isFromChrome = false,
             mode = mode,
         )
+    }
+
+    private fun showQuickToast(text: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(appContext, text, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private suspend fun reconcilePersistedLeaseLocked(nowMs: Long) {
@@ -699,6 +782,7 @@ class SocialLockController private constructor(context: Context) {
             displayName,
             "Session time ended — closed automatically",
             targetKey,
+            false,
         )
         onEjectForeground?.invoke()
         delay(180L)
@@ -805,6 +889,10 @@ class SocialLockController private constructor(context: Context) {
     )
 
     companion object {
+        private const val FLOATING_ESCAPE_SNOOZE_MS = 5_000L
+        private const val APP_INFO_SNOOZE_MS = 8_000L
+        private const val GATE_FLOATING_UNLOCK_ALLOWANCE_MS = 25_000L
+
         @Volatile
         private var INSTANCE: SocialLockController? = null
 

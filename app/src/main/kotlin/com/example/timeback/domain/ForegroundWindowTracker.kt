@@ -101,6 +101,21 @@ class ForegroundWindowTracker(
         return seen.toList()
     }
 
+    /**
+     * Returns the latest ACTIVITY_RESUMED timestamp recorded for each currently resumed package.
+     */
+    fun latestResumedByPackage(): Map<String, Long> {
+        if (resumedComponents.isEmpty()) return emptyMap()
+        val result = mutableMapOf<String, Long>()
+        for ((key, ts) in resumedComponents) {
+            val prev = result[key.packageName]
+            if (prev == null || ts > prev) {
+                result[key.packageName] = ts
+            }
+        }
+        return result
+    }
+
     private fun removeMatchingKeys(
         map: MutableMap<ComponentKey, Long>,
         packageName: String,

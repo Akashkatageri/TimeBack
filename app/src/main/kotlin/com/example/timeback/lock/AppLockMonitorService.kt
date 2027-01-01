@@ -61,6 +61,9 @@ class AppLockMonitorService : Service() {
     @Volatile
     private var activeShieldMessage: String? = null
 
+    @Volatile
+    private var activeShieldIsFloating: Boolean = false
+
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
@@ -82,8 +85,8 @@ class AppLockMonitorService : Service() {
         usageSource = AndroidUsageSource(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
 
-        controller.onShowOverlayShield = { appName, message, targetKey ->
-            mainHandler.post { showShieldOnMainThread(appName, message, targetKey) }
+        controller.onShowOverlayShield = { appName, message, targetKey, isFloatingOrPip ->
+            mainHandler.post { showShieldOnMainThread(appName, message, targetKey, isFloatingOrPip) }
         }
         controller.onHideOverlayShield = {
             mainHandler.post { hideShieldOnMainThread() }
@@ -186,17 +189,19 @@ class AppLockMonitorService : Service() {
         }
 
         val visiblePackages = windowTracker.visiblePackages(nowMs)
-        controller.evaluateVisiblePackages(visiblePackages, nowMs)
+        val latestResumed = windowTracker.latestResumedByPackage()
+        controller.evaluateVisiblePackages(visiblePackages, nowMs, latestResumed)
     }
 
     private fun showShieldOnMainThread(
         appName: String,
         message: String,
         targetKey: String,
+        isFloatingOrPip: Boolean,
     ) {
         if (!Settings.canDrawOverlays(this)) return
         val wm = windowManager ?: return
-        if (shieldView != null && activeShieldTargetKey == targetKey) {
+        if (shieldView != null && activeShieldTargetKey == targetKey && activeShieldIsFloating == isFloatingOrPip) {
             if (activeShieldMessage != message) {
                 shieldSubtitleView?.text = message
                 activeShieldMessage = message
@@ -250,17 +255,26 @@ class AppLockMonitorService : Service() {
             }
         }
         val leaveButton = Button(this).apply {
-            text = "Go Home"
+            text = if (isFloatingOrPip) "Go Home (close ✕)" else "Go Home"
             setOnClickListener {
                 controller.recordLeaveToHome(targetKey)
             }
         }
+        val appInfoButton = if (isFloatingOrPip && targetKey.isNotBlank()) {
+            Button(this).apply {
+                text = "App Info (Force stop)"
+                setOnClickListener {
+                    controller.openTargetAppInfo(targetKey)
+                }
+            }
+        } else null
 
         container.addView(titleView)
         container.addView(subtitleView)
         openChromeButton?.let { container.addView(it) }
         container.addView(openGateButton)
         container.addView(leaveButton)
+        appInfoButton?.let { container.addView(it) }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -276,6 +290,7 @@ class AppLockMonitorService : Service() {
             shieldSubtitleView = subtitleView
             activeShieldTargetKey = targetKey
             activeShieldMessage = message
+            activeShieldIsFloating = isFloatingOrPip
         }
     }
 
@@ -285,6 +300,7 @@ class AppLockMonitorService : Service() {
         shieldSubtitleView = null
         activeShieldTargetKey = null
         activeShieldMessage = null
+        activeShieldIsFloating = false
         runCatching {
             windowManager?.removeViewImmediate(current)
         }

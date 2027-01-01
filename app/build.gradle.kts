@@ -12,8 +12,8 @@ android {
     applicationId = "com.example.timeback"
     minSdk = 29
     targetSdk = 36
-    versionCode = System.getenv("TIMEBACK_VERSION_CODE")?.toIntOrNull() ?: 11
-    versionName = System.getenv("TIMEBACK_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.8"
+    versionCode = System.getenv("TIMEBACK_VERSION_CODE")?.toIntOrNull() ?: 12
+    versionName = System.getenv("TIMEBACK_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.9"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
